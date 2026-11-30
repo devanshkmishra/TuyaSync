@@ -163,6 +163,38 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(restored.scene_brightness, 40)
         self.assertEqual(restored.manual_rgb, (1, 2, 3))
 
+    def test_save_current_colour_from_screen_sync(self):
+        self.assertFalse(self.controller.can_save_current_colour())
+        self.controller.switch_mode("screen")
+        self.assertTrue(self.controller.can_save_current_colour())
+        self.assertTrue(self.controller.save_current_colour())
+        # The colour is kept at full strength; Manual's brightness slider sets the level.
+        self.assertEqual(self.controller.saved_colours, [(85, 170, 255)])
+        self.controller.save_colour((200, 0, 0))
+        self.controller.save_colour((85, 170, 255))
+        self.assertEqual(self.controller.saved_colours, [(85, 170, 255), (255, 0, 0)])
+        restored = self.make_controller()
+        self.assertEqual(restored.saved_colours, [(85, 170, 255), (255, 0, 0)])
+        restored.remove_saved_colour((255, 0, 0))
+        self.assertEqual(self.make_controller().saved_colours, [(85, 170, 255)])
+
+    def test_nothing_to_save_when_light_is_black_or_in_a_scene(self):
+        notices = []
+        self.controller.notice.connect(lambda _text, level: notices.append(level))
+        self.coordinator.metrics_snapshot = lambda: {"final_rgb": (0, 0, 0)}
+        self.controller.switch_mode("screen")
+        self.assertFalse(self.controller.save_current_colour())
+        self.controller.switch_mode("scenes")
+        self.assertIsNone(self.controller.current_light_colour())
+        self.assertFalse(self.controller.save_current_colour())
+        self.assertEqual(self.controller.saved_colours, [])
+        self.assertEqual(notices, ["error", "error"])
+
+    def test_saved_colours_are_capped(self):
+        for value in range(1, 40):
+            self.controller.save_colour((value * 6, 255 - value * 6, 0))
+        self.assertEqual(len(self.controller.saved_colours), 16)
+
     def test_manual_colour_stops_automatic_modes(self):
         self.controller.switch_mode("screen")
         results = []
@@ -204,6 +236,14 @@ class WindowTest(unittest.TestCase):
         controller.switch_mode("screen")
         self.assertTrue(window.nav["screen"].live)
         controller.poll()
+        window.pages["screen"].hero.save_colour.click()
+        manual = window.pages["off"]
+        self.assertEqual([swatch.rgb for swatch in manual.saved_swatches], [(85, 170, 255)])
+        manual.saved_swatches[0].click()
+        self.assertEqual(controller.active_mode, "off")
+        self.assertEqual(controller.manual_rgb, (85, 170, 255))
+        controller.switch_mode("scenes")
+        self.assertTrue(window.pages["scenes"].scene_colours())
         window.close()
 
     def test_scene_editor_returns_edited_scene(self):

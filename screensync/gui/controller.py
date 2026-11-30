@@ -43,6 +43,8 @@ RESPONSE_GUIDE = {
 PRIMARY_ALGORITHMS = tuple(ALGORITHM_GUIDE)
 COLOUR_RESPONSES = ("Immediate flash", "Smooth blend")
 ALBUM_PALETTES = ("Single color", "Two colors", "Three colors")
+MAX_SAVED_COLOURS = 16
+LIVE_COLOUR_MODES = ("screen", "music", "album_art")
 
 
 def _known(cls, values: dict) -> dict:
@@ -60,6 +62,7 @@ class AppController(QObject):
     screenSettingsChanged = Signal()
     manualResult = Signal(bool, str)
     busyChanged = Signal(bool)
+    savedColoursChanged = Signal()
 
     def __init__(
         self,
@@ -110,6 +113,7 @@ class AppController(QObject):
         self.manual_rgb = (255, 255, 255)
         self.manual_brightness = 100.0
         self.manual_temperature = 500.0
+        self.saved_colours: list[tuple[int, int, int]] = []
         self._load_preferences()
 
         self._save_timer = QTimer(self)
@@ -391,6 +395,72 @@ class AppController(QObject):
         self._manual("set_white", int(round(self.manual_brightness * 10)), int(round(self.manual_temperature)))
         self._save_timer.start()
 
+    # --------------------------------------------------------- saved colours
+
+    @staticmethod
+    def _full_strength(rgb) -> tuple[int, int, int] | None:
+        """The hue of a colour at full strength; brightness is set separately."""
+        try:
+            values = [max(0, min(255, int(round(float(value))))) for value in rgb]
+        except (TypeError, ValueError):
+            return None
+        if len(values) != 3 or max(values) <= 0:
+            return None
+        return LightService._scale_rgb(values, 1.0)
+
+    def current_light_colour(self) -> tuple[int, int, int] | None:
+        """The colour on the light right now, or None when it can't be known.
+
+        Screen, Music and Album Art report what they last sent to the light.
+        Scenes run on the light itself, so the app can't tell which colour of
+        the scene is showing; the Scenes page offers the scene's colours instead.
+        """
+        mode = self.active_mode
+        if mode in LIVE_COLOUR_MODES:
+            snapshot = self.coordinator.metrics_snapshot()
+            return self._full_strength(snapshot.get("final_rgb") or (0, 0, 0))
+        if mode == "off":
+            return self._full_strength(self.manual_rgb)
+        return None
+
+    def can_save_current_colour(self) -> bool:
+        return self.active_mode in LIVE_COLOUR_MODES and self.current_light_colour() is not None
+
+    def save_current_colour(self) -> bool:
+        rgb = self.current_light_colour()
+        if rgb is None:
+            self.notice.emit("There's no colour on the light to save right now.", "error")
+            return False
+        return self.save_colour(rgb)
+
+    def save_colour(self, rgb) -> bool:
+        colour = self._full_strength(rgb)
+        if colour is None:
+            self.notice.emit("Black can't be saved as a colour.", "error")
+            return False
+        text = "#%02X%02X%02X" % colour
+        if colour in self.saved_colours:
+            self.saved_colours.remove(colour)
+            self.saved_colours.insert(0, colour)
+            self.savedColoursChanged.emit()
+            self._save_preferences()
+            self.notice.emit(f"{text} is already in your quick colours.", "info")
+            return True
+        self.saved_colours.insert(0, colour)
+        del self.saved_colours[MAX_SAVED_COLOURS:]
+        self.savedColoursChanged.emit()
+        self._save_preferences()
+        where = " Find it on the Manual page." if self.active_mode != "off" else ""
+        self.notice.emit(f"Saved {text} to quick colours.{where}", "success")
+        return True
+
+    def remove_saved_colour(self, rgb) -> None:
+        colour = tuple(int(value) for value in rgb)
+        if colour in self.saved_colours:
+            self.saved_colours.remove(colour)
+            self.savedColoursChanged.emit()
+            self._save_preferences()
+
     # -------------------------------------------------------------- profiles
 
     def profiles(self) -> list[LightProfile]:
@@ -474,6 +544,13 @@ class AppController(QObject):
                 self.manual_rgb = tuple(int(max(0, min(255, value))) for value in rgb)
             self.manual_brightness = float(manual.get("brightness", self.manual_brightness))
             self.manual_temperature = float(manual.get("temperature", self.manual_temperature))
+            saved = manual.get("saved_colours", [])
+            if isinstance(saved, list):
+                for item in saved:
+                    colour = self._full_strength(item) if isinstance(item, list) else None
+                    if colour is not None and colour not in self.saved_colours:
+                        self.saved_colours.append(colour)
+                del self.saved_colours[MAX_SAVED_COLOURS:]
         if self.scenes_mode and self.selected_scene():
             self.scenes_mode.set_scene(self.selected_scene(), self._scene_slot(self.selected_scene()))
             self.scenes_mode.set_max_brightness(self.scene_brightness * 10)
@@ -485,7 +562,12 @@ class AppController(QObject):
             "music": asdict(self.music),
             "album_art": asdict(self.album),
             "scenes": {"selected": self.scene_name, "max_brightness": self.scene_brightness},
-            "manual": {"rgb": list(self.manual_rgb), "brightness": self.manual_brightness, "temperature": self.manual_temperature},
+            "manual": {
+                "rgb": list(self.manual_rgb),
+                "brightness": self.manual_brightness,
+                "temperature": self.manual_temperature,
+                "saved_colours": [list(colour) for colour in self.saved_colours],
+            },
         }
         try:
             self.preferences_path.parent.mkdir(parents=True, exist_ok=True)

@@ -6,7 +6,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from screensync.gui.controller import MODE_LABELS, AppController
-from screensync.gui.widgets import Card, LightOrb, button, label, repolish
+from screensync.gui.icons import icon
+from screensync.gui.widgets import Card, LightOrb, button, label, repolish, tokens
 
 
 class ModeHero(Card):
@@ -45,6 +46,11 @@ class ModeHero(Card):
         self.action = button("", "hero", self._toggle)
         self.action.setMinimumWidth(170)
         actions.addWidget(self.action)
+        self.save_colour = button("  Save colour", None, self._save_colour)
+        self.save_colour.setIcon(icon("plus", tokens().text, 14))
+        self.save_colour.setToolTip("Save the colour on the light now to your quick colours, so you can use it from Manual later.")
+        self.save_colour.setVisible(mode != "off")
+        actions.addWidget(self.save_colour)
         self.secondary_actions = actions
         actions.addStretch(1)
         copy.addLayout(actions)
@@ -58,8 +64,12 @@ class ModeHero(Card):
     def _toggle(self) -> None:
         self.controller.toggle_mode(self.mode)
 
+    def _save_colour(self) -> None:
+        self.controller.save_current_colour()
+
     def set_running(self, running: bool) -> None:
         name = MODE_LABELS[self.mode]
+        self.save_colour.setEnabled(running)
         self.badge.setText("● LIVE" if running else "OFF")
         self.badge.setProperty("badge", "live" if running else True)
         repolish(self.badge)

@@ -45,6 +45,8 @@ class Tray(QSystemTrayIcon):
             action.triggered.connect(lambda _checked=False, k=key: controller.switch_mode(k))
             self.mode_actions[key] = action
         menu.addSeparator()
+        self.save_colour = menu.addAction("Save current colour", self._save_colour)
+        menu.addSeparator()
         menu.addAction("Turn light on", lambda: controller.power(True))
         menu.addAction("Turn light off", lambda: controller.power(False))
         menu.addSeparator()
@@ -64,6 +66,12 @@ class Tray(QSystemTrayIcon):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick) and sys.platform != "darwin":
             self.window.bring_to_front()
 
+    def _save_colour(self) -> None:
+        rgb = self.controller.current_light_colour()
+        if self.controller.save_current_colour() and rgb is not None and not self.window.isVisible() and self.supportsMessages():
+            hex_text = "#%02X%02X%02X" % rgb
+            self.showMessage("Colour saved", f"{hex_text} is in your quick colours on the Manual page.", self.icon(), 3000)
+
     def refresh(self) -> None:
         mode = self.controller.active_mode
         info = self.controller.device_info()
@@ -71,6 +79,7 @@ class Tray(QSystemTrayIcon):
         running = MODE_LABELS.get(mode, "Manual") if mode != "off" else "No mode running"
         self.status.setText(f"{running} · {connection}")
         self.setToolTip(f"TuyaSync · {running}")
+        self.save_colour.setEnabled(self.controller.can_save_current_colour())
         for key, action in self.mode_actions.items():
             action.setEnabled(self.controller.mode_available(key) and (key != "off" or mode != "off"))
             if key != "off":

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QMessageBox, QVBoxLayout
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QMenu, QMessageBox, QVBoxLayout
 
 from screensync.gui.controller import AppController
 from screensync.gui.dialogs import SceneEditor
@@ -76,6 +77,12 @@ class ScenesPage(Page):
         self._cycle = 0
 
         self.hero = ModeHero(controller, "scenes")
+        # Scenes run on the light itself, so the app can't tell which colour is
+        # showing. Offer the scene's colours to pick from instead.
+        self.hero.save_colour.clicked.disconnect()
+        self.hero.save_colour.clicked.connect(lambda _checked=False: self._save_colour_menu())
+        self.hero.save_colour.setText("  Save a colour")
+        self.hero.save_colour.setToolTip("Save one of this scene's colours to your quick colours.")
         self.add(self.hero)
         if controller.scenes_mode is None:
             self.hero.action.setEnabled(False)
@@ -166,6 +173,43 @@ class ScenesPage(Page):
 
     def on_mode(self, mode: str) -> None:
         self.hero.set_running(mode == "scenes")
+        self.hero.save_colour.setEnabled(self._shown_scene() is not None)
+
+    def _shown_scene(self) -> ScenePreset | None:
+        playing = getattr(self.controller.scenes_mode, "scene", None) if self.controller.active_mode == "scenes" else None
+        return playing or self.controller.selected_scene()
+
+    def scene_colours(self) -> list[tuple[int, int, int]]:
+        scene = self._shown_scene()
+        colours: list[tuple[int, int, int]] = []
+        for stop in scene.stops if scene else ():
+            colour = tuple(int(value) for value in stop.color)
+            if colour not in colours and max(colour) > 0:
+                colours.append(colour)
+        return colours
+
+    @staticmethod
+    def _dot(rgb) -> QIcon:
+        pixmap = QPixmap(16, 16)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QColor(tokens().border))
+        painter.setBrush(QColor(*rgb))
+        painter.drawEllipse(1, 1, 14, 14)
+        painter.end()
+        return QIcon(pixmap)
+
+    def _save_colour_menu(self) -> None:
+        colours = self.scene_colours()
+        if not colours:
+            self.controller.notice.emit("Choose a scene first.", "error")
+            return
+        menu = QMenu(self)
+        for rgb in colours:
+            action = menu.addAction(self._dot(rgb), "#%02X%02X%02X" % rgb)
+            action.triggered.connect(lambda _checked=False, value=rgb: self.controller.save_colour(value))
+        menu.exec(self.hero.save_colour.mapToGlobal(QPoint(0, self.hero.save_colour.height())))
 
     def refresh(self, _snapshot: dict, _info: dict) -> None:
         if not self.isVisible():

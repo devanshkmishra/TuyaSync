@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QColorDialog, QHBoxLayout
+from PySide6.QtWidgets import QColorDialog, QHBoxLayout, QMenu
 
 from screensync.gui.controller import MODE_LABELS, AppController
 from screensync.gui.icons import icon
 from screensync.gui.pages.common import ModeHero, pct
-from screensync.gui.widgets import Card, Page, PaletteStrip, SliderRow, Swatch, button, hbox
+from screensync.gui.widgets import Card, Page, PaletteStrip, SliderRow, Swatch, button, hbox, label
 
 PRESETS = (
     (255, 55, 55),
@@ -59,6 +60,22 @@ class ManualPage(Page):
         swatches.addWidget(button("Custom…", None, self._custom))
         swatches.addStretch(1)
         colour.body.addLayout(swatches)
+
+        colour.add(label("Saved colours", "hint"))
+        self.saved_row = QHBoxLayout()
+        self.saved_row.setSpacing(8)
+        colour.body.addLayout(self.saved_row)
+        self.saved_swatches: list[Swatch] = []
+        self.saved_empty = label(
+            "Nothing saved yet. While Screen, Music, Album Art or a scene is running, "
+            "press Save colour to keep the colour you like here. Right-click a saved colour to remove it.",
+            "hint",
+            wrap=True,
+        )
+        colour.add(self.saved_empty)
+        self._build_saved()
+        controller.savedColoursChanged.connect(self._build_saved)
+
         self.brightness = SliderRow("Brightness", None, 1, 100, controller.manual_brightness, 1, pct)
         self.brightness.valueChanged.connect(self._preview)
         self.brightness.committed.connect(self._brightness)
@@ -89,8 +106,41 @@ class ManualPage(Page):
             tone = "Neutral"
         return f"{tone} · {value:.0f}"
 
+    def _build_saved(self) -> None:
+        while self.saved_row.count():
+            item = self.saved_row.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        self.saved_swatches = []
+        for rgb in self.controller.saved_colours:
+            swatch = Swatch(rgb, 36)
+            swatch.setToolTip(f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X} · right-click to remove")
+            swatch.clicked.connect(lambda _checked=False, value=rgb: self._pick(value))
+            swatch.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            swatch.customContextMenuRequested.connect(lambda pos, value=rgb, widget=swatch: self._saved_menu(value, widget, pos))
+            self.saved_swatches.append(swatch)
+            self.saved_row.addWidget(swatch)
+        if self.controller.saved_colours:
+            self.saved_row.addSpacing(6)
+        self.saved_row.addWidget(button("Save this colour", None, self._save_manual))
+        self.saved_row.addStretch(1)
+        self.saved_empty.setVisible(not self.controller.saved_colours)
+        self._select_swatch(self.controller.manual_rgb if self._kind == "colour" else (-1, -1, -1))
+
+    def _saved_menu(self, rgb, widget, pos: QPoint) -> None:
+        menu = QMenu(self)
+        menu.addAction("Use this colour", lambda: self._pick(rgb))
+        menu.addAction("Remove from saved colours", lambda: self.controller.remove_saved_colour(rgb))
+        menu.exec(widget.mapToGlobal(pos))
+
+    def _save_manual(self) -> None:
+        self.controller.save_colour(self.controller.manual_rgb)
+
     def _select_swatch(self, rgb) -> None:
-        for swatch in self.swatches:
+        for swatch in self.swatches + self.saved_swatches:
             swatch.setChecked(tuple(swatch.rgb) == tuple(rgb))
 
     def _preview(self, *_args) -> None:
