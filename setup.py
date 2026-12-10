@@ -19,6 +19,7 @@ setup(
         'mss',
         'platformdirs',
         'PySide6>=6.6',
+        'segno>=1.5',
         'pyobjc-framework-ScreenCaptureKit; sys_platform == "darwin"',
         'pyobjc-framework-CoreMedia; sys_platform == "darwin"',
         'soundcard; sys_platform == "win32"',
