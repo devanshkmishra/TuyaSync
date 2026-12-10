@@ -50,6 +50,20 @@ data class Hsv(val hue: Int, val saturation: Int, val value: Int) {
             }.getOrNull()
         }
 
+        fun toRgb(hsv: Hsv): Triple<Int, Int, Int> {
+            val h = (hsv.hue.mod(360)) / 60.0
+            val s = hsv.saturation / 1000.0
+            val v = hsv.value / 1000.0
+            val c = v * s
+            val x = c * (1 - kotlin.math.abs(h.mod(2.0) - 1))
+            val (r1, g1, b1) = when (h.toInt()) {
+                0 -> Triple(c, x, 0.0); 1 -> Triple(x, c, 0.0); 2 -> Triple(0.0, c, x)
+                3 -> Triple(0.0, x, c); 4 -> Triple(x, 0.0, c); else -> Triple(c, 0.0, x)
+            }
+            val m = v - c
+            return Triple(((r1 + m) * 255).roundToInt(), ((g1 + m) * 255).roundToInt(), ((b1 + m) * 255).roundToInt())
+        }
+
         fun fromRgb(r: Int, g: Int, b: Int): Hsv {
             val red = r / 255.0; val green = g / 255.0; val blue = b / 255.0
             val max = maxOf(red, green, blue); val min = minOf(red, green, blue); val delta = max - min
@@ -106,6 +120,26 @@ object Ds22000 {
         Dp.WORK_MODE to JsonPrimitive(WorkMode.COLOUR.wire),
         Dp.COLOUR to JsonPrimitive(hsv.copy(value = hsv.value.coerceIn(MIN_BRIGHTNESS, MAX_LEVEL)).encode()),
     )
+
+    fun workMode(mode: WorkMode): Map<String, JsonElement> = mapOf(Dp.WORK_MODE to JsonPrimitive(mode.wire))
+
+    /** DP 25 scene string, from [Scenes.encode]. Send after switching to colour, then switch to scene. */
+    fun sceneData(encoded: String): Map<String, JsonElement> = mapOf(Dp.SCENE to JsonPrimitive(encoded))
+
+    /**
+     * The write sequence the desktop app uses to start a scene: wake the light, leave the old scene, store the new
+     * scene, then enter scene mode. A combined packet can be acknowledged while the old scene keeps playing.
+     */
+    fun playScene(scene: ScenePreset, maxBrightness: Int = MAX_LEVEL): List<Map<String, JsonElement>> = listOf(
+        power(true),
+        workMode(WorkMode.COLOUR),
+        sceneData(Scenes.encode(scene, 1, maxBrightness)),
+        workMode(WorkMode.SCENE),
+    )
+
+    /** One live colour frame on DP 28 (shown immediately, not stored), as the desktop's music and screen modes send. */
+    fun live(r: Int, g: Int, b: Int, gradient: Boolean = true): Map<String, JsonElement> =
+        mapOf(Dp.CONTROL to JsonPrimitive(controlData(r, g, b, gradient)))
 
     fun countdown(seconds: Int): Map<String, JsonElement> = mapOf(Dp.COUNTDOWN to JsonPrimitive(seconds.coerceIn(0, 86_400)))
 

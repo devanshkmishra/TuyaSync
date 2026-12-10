@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="off" android:enabled="true" android:icon="@drawable/ic_sc_power" android:shortcutShortLabel="@string/sc_off">
+        <intent android:action="app.tuyasync.android.QUICK" android:targetPackage="app.tuyasync.android" android:targetClass="app.tuyasync.android.MainActivity">
+            <extra android:name="do" android:value="off" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="warm" android:enabled="true" android:icon="@drawable/ic_sc_warm" android:shortcutShortLabel="@string/sc_warm">
+        <intent android:action="app.tuyasync.android.QUICK" android:targetPackage="app.tuyasync.android" android:targetClass="app.tuyasync.android.MainActivity">
+            <extra android:name="do" android:value="warm" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="night" android:enabled="true" android:icon="@drawable/ic_sc_night" android:shortcutShortLabel="@string/sc_night">
+        <intent android:action="app.tuyasync.android.QUICK" android:targetPackage="app.tuyasync.android" android:targetClass="app.tuyasync.android.MainActivity">
+            <extra android:name="do" android:value="night" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="scene" android:enabled="true" android:icon="@drawable/ic_sc_scene" android:shortcutShortLabel="@string/sc_scene">
+        <intent android:action="app.tuyasync.android.QUICK" android:targetPackage="app.tuyasync.android" android:targetClass="app.tuyasync.android.MainActivity">
+            <extra android:name="do" android:value="scene" />
+        </intent>
+    </shortcut>
+</shortcuts>

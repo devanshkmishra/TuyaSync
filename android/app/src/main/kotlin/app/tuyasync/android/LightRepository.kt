@@ -43,6 +43,59 @@ class LightRepository(private val store: ProfileStore, private val discovery: La
     private var client: TuyaClient? = null
     private var session: Job? = null
 
+    /** Writes made while not connected (from the quick tile or a shortcut); sent in order once connected. */
+    private val pending = ArrayDeque<Map<String, JsonElement>>()
+    private var holders = 0
+    private var linger: Job? = null
+
+    init {
+        scope.launch {
+            connection.collect { state -> if (state is ConnectionState.Connected) flush() }
+        }
+    }
+
+    /** Keep the connection open while something (the app on screen, a tile tap) needs it. */
+    @Synchronized
+    fun acquire() {
+        holders++
+        linger?.cancel()
+        start()
+    }
+
+    /** Release a hold; the connection closes a little later if nothing else holds it. */
+    @Synchronized
+    fun release(afterMs: Long = 15_000) {
+        holders = (holders - 1).coerceAtLeast(0)
+        if (holders == 0) {
+            linger?.cancel()
+            linger = scope.launch {
+                delay(afterMs)
+                if (holders == 0) stop()
+            }
+        }
+    }
+
+    /** Sends now when connected; otherwise queues and connects, briefly, to deliver. */
+    fun send(vararg writes: Map<String, JsonElement>) {
+        scope.launch {
+            if (_connection.value is ConnectionState.Connected && client != null) {
+                writes.forEach { runCatching { client?.set(it) }; delay(60) }
+            } else {
+                synchronized(pending) { pending.addAll(writes) }
+                acquire()
+                release()
+            }
+        }
+    }
+
+    private suspend fun flush() {
+        while (true) {
+            val next = synchronized(pending) { pending.removeFirstOrNull() } ?: return
+            runCatching { client?.set(next) }
+            delay(60)
+        }
+    }
+
     fun save(profile: LightProfile) {
         stop()
         store.save(profile)
