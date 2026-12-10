@@ -28,9 +28,8 @@ The first launch may ask for normal platform permissions:
 
 ## First run
 
-TuyaSync starts in `Off`. On a new installation it opens a short light setup
-guide. You can either import an existing profile or enter a new light's
-credentials.
+TuyaSync starts on the Colour tile with no automatic mode running. Without a
+light it shows two choices: **Import profile** or **Enter keys**.
 
 For a new physical light, pair it in Smart Life or Tuya Smart first, then use
 TinyTuya's one-time setup wizard to obtain that light's Device ID and Local Key.
@@ -44,8 +43,8 @@ light when the router assigns it a different address.
 
 ## Moving a light to another computer
 
-The profile belongs to the physical light, not to the computer. In **Light
-profiles**, choose **Export**, copy the visible `.tuyasync-profile.json` file to
+The profile belongs to the physical light, not to the computer. In **Settings →
+Light**, choose **Export**, copy the visible `.tuyasync-profile.json` file to
 the other computer, then choose **Import** there. This avoids repeating the
 Tuya developer-console setup for the same light.
 
@@ -56,50 +55,64 @@ The file does not make the light controllable from anywhere on the internet;
 the computer still needs local-network reachability, such as the same LAN or a
 private VPN.
 
+## Controlling the light from an Android phone
+
+The [Android app](android/README.md) replaces Smart Life for this light over the
+home Wi-Fi. In **Settings → Light**, tap the phone icon on the light and scan the QR code
+with the app (or run `python -m screensync.phone_share` to print the code in a
+terminal). The QR code contains the Local Key, so close it once scanned.
+
 ## Features
 
-- **Screen** — ambient color from the selected display, with saturated color
-  analysis, black-bar and subtitle/static-UI handling, smoothing, deadband,
-  adaptive timing, brightness shaping, and optional dedicated-white routing.
+- **Colour** — colour wheel, brightness and white-temperature tracks, presets,
+  and saved colours (right-click one to remove it).
+- **Screen** — ambient colour from the selected display, with four styles
+  (shown as previews), three response curves, black-bar and subtitle handling,
+  and every fine-tuning control behind **Fine-tune**.
 - **Music** — local system-audio analysis with palette mapping and adaptive
-  normalization.
+  normalisation.
 - **Album Art** — reads local Spotify desktop metadata and artwork; it does not
   sign in to Spotify's Web API.
-- **Scenes** — sends hardware-executed scene payloads to the light, including
-  built-in and custom scenes.
-- **Manual controls** — power, color, white temperature, brightness, and
-  scene controls remain available independently of automatic modes.
-- **Exclusive mode ownership** — only one of `Off`, `Screen`, `Music`, `Album
-  Art`, or `Scenes` can control the light automatically at a time.
-- **Resilient LAN control** — persistent TinyTuya connection, serialized
+- **Scenes** — one click plays a scene on the light itself; right-click to edit,
+  duplicate or delete, and **New** to build one.
+- **Save the live colour** — while Screen, Music or Album Art runs, the colour
+  dot next to the mode's name saves what the light is showing.
+- **Exclusive mode ownership** — only one mode drives the light at a time. The
+  running mode's tile glows in the light's colour; browsing a mode never starts it.
+- **Resilient LAN control** — persistent TinyTuya connection, serialised
   latest-value-wins output, reconnect/backoff, and automatic IP rediscovery.
-- **Menu bar / system tray** — quick mode and power controls while the settings
-  window is hidden.
-- **Cross-platform packaging** — native macOS app and Windows executable built
-  separately for each operating system.
+- **Menu bar / system tray** — a white icon; switch modes, save the colour and
+  power the light while the window is closed.
+- **Dark everywhere** — one dark design on macOS and Windows, whatever the
+  system appearance. Every change applies live and is saved automatically.
 
-### Screen mode
+### Desktop
 
-![TuyaSync Screen mode](docs/screenshots/screen-mode.png)
+![Colour](docs/screenshots/colour.png)
+![Screen](docs/screenshots/screen.png)
+![Music](docs/screenshots/music.png)
+![Album Art](docs/screenshots/album-art.png)
+![Scenes](docs/screenshots/scenes.png)
+![Settings](docs/screenshots/settings-light.png)
 
-### Music mode
+### Android
 
-![TuyaSync Music mode](docs/screenshots/music-mode.png)
+<p>
+<img src="docs/screenshots/android-white.png" width="24%">
+<img src="docs/screenshots/android-colour.png" width="24%">
+<img src="docs/screenshots/android-scenes.png" width="24%">
+<img src="docs/screenshots/android-music.png" width="24%">
+</p>
 
-### Album Art mode
-
-![TuyaSync Album Art mode](docs/screenshots/album-art-mode.png)
-
-### First-run setup
-
-![TuyaSync first-run setup guide](docs/screenshots/setup-guide.png)
+`python tools/ui_preview.py docs/screenshots` renders the desktop screens with a
+fake light; `cd android && ./gradlew -p preview run --args=../docs/screenshots`
+renders the Android ones on the desktop JVM.
 
 ## Build from source
 
 The physically tested development environment is Apple Silicon macOS. Windows
-packaging is performed by the repository's GitHub Actions workflow; Windows
-audio and media-session behavior still needs physical testing on a Windows
-machine.
+packaging is performed by the repository's GitHub Actions workflow, and Windows
+system-audio capture has been confirmed on a physical Windows machine.
 
 ```text
 python -m venv .venv
@@ -121,7 +134,7 @@ A macOS build cannot be used as a Windows build.
 
 ```text
 PYTHONPATH=. python -m unittest \
-  screensync.tests.test_ui_swatches \
+  screensync.tests.test_gui \
   screensync.tests.test_tuya_resilience \
   screensync.tests.test_light_profiles \
   screensync.tests.test_scenes \
