@@ -40,11 +40,18 @@ def load_settings(path: Path = SETTINGS_PATH) -> SyncSettings:
 
 
 def apply_theme(app) -> None:
-    from screensync.gui import theme
+    """TuyaSync is always dark, whatever the system appearance."""
+    from PySide6.QtCore import Qt
 
-    tokens = theme.current_tokens()
-    app.setPalette(theme.palette_for(tokens))
-    app.setStyleSheet(theme.stylesheet(tokens))
+    from screensync.gui import style
+
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):
+        hints.setColorScheme(Qt.ColorScheme.Dark)
+    app.setStyle("Fusion")
+    app.setFont(style.app_font())
+    app.setPalette(style.palette())
+    app.setStyleSheet(style.STYLESHEET)
 
 
 def main() -> int:
@@ -101,9 +108,6 @@ def main() -> int:
     app.setWindowIcon(QIcon(str(APP_ICON_PATH)))
     app.setQuitOnLastWindowClosed(False)
     apply_theme(app)
-    hints = app.styleHints()
-    if hasattr(hints, "colorSchemeChanged"):
-        hints.colorSchemeChanged.connect(lambda _scheme: apply_theme(app))
 
     controller = AppController(
         coordinator,

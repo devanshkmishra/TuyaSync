@@ -96,7 +96,9 @@ class ControllerTest(unittest.TestCase):
     def test_guides_cover_every_choice(self):
         self.assertEqual(set(ALGORITHM_GUIDE), {"Legacy", "Saturated", "Edge", "Vibrant"})
         self.assertEqual(set(RESPONSE_GUIDE), {"Responsive", "Balanced", "Cinematic"})
-        self.assertIn("Recommended", ALGORITHM_GUIDE["Saturated"][0])
+        for name, tip in list(ALGORITHM_GUIDE.values()) + list(RESPONSE_GUIDE.values()):
+            self.assertLessEqual(len(name), 10)
+            self.assertNotIn(".", tip[:-1])  # one short line each
 
     def test_switching_modes_is_exclusive(self):
         modes = []
@@ -230,25 +232,56 @@ class WindowTest(unittest.TestCase):
             monitor_options=[(1, "Display 1")],
         )
         window = MainWindow(controller)
-        for key in ("off", "screen", "music", "album_art", "scenes", "settings"):
-            window.navigate(key)
-            self.assertIs(window.stack.currentWidget(), window.pages[key])
-        controller.switch_mode("screen")
-        self.assertTrue(window.nav["screen"].live)
+        for key in ("off", "screen", "music", "album_art", "scenes"):
+            window.show_mode(key)
+            self.assertIs(window.stack.currentWidget(), window.views[key])
+            self.assertTrue(window.tiles[key].isChecked())
+        window.open_settings("diagnostics")
+        self.assertIs(window.stack.currentWidget(), window.settings)
+        window.close_settings()
+        self.assertIs(window.stack.currentWidget(), window.views["scenes"])
+
+        # Starting a mode from its play button lights its tile; the save swatch saves the live colour.
+        window.show_mode("screen")
+        window.views["screen"].header.play.click()
+        self.assertEqual(controller.active_mode, "screen")
         controller.poll()
-        window.pages["screen"].hero.save_colour.click()
-        manual = window.pages["off"]
-        self.assertEqual([swatch.rgb for swatch in manual.saved_swatches], [(85, 170, 255)])
-        manual.saved_swatches[0].click()
+        self.assertTrue(window.tiles["screen"].running)
+        window.views["screen"].header.save.click()
+        colour = window.views["off"]
+        self.assertEqual([swatch.rgb for swatch in colour.saved_swatches], [(85, 170, 255)])
+        colour.saved_swatches[0].click()
         self.assertEqual(controller.active_mode, "off")
         self.assertEqual(controller.manual_rgb, (85, 170, 255))
-        controller.switch_mode("scenes")
-        self.assertTrue(window.pages["scenes"].scene_colours())
+
+        # One click on a scene card plays it.
+        window.show_mode("scenes")
+        window.views["scenes"].cards[BUILTIN_SCENES[2].name].click()
+        self.assertEqual(controller.active_mode, "scenes")
+        self.assertEqual(controller.scene_name, BUILTIN_SCENES[2].name)
+
+        # Power: the switch and the batten agree with the controller.
+        window.power.click()
+        self.assertFalse(controller.light_on)
+        controller.set_manual_colour((255, 0, 0))
+        self.assertTrue(window.power.isChecked())
+        window.close()
+
+    def test_window_without_a_light_shows_welcome(self):
+        app()
+        from screensync.gui.window import MainWindow
+
+        coordinator = FakeCoordinator(bulbs=())
+        scenes_mode = ScenesMode(coordinator.light_service, BUILTIN_SCENES[0])
+        controller = AppController(coordinator, ModeManager([coordinator, scenes_mode]), scenes_mode=scenes_mode, monitor_options=[(1, "Display 1")])
+        window = MainWindow(controller)
+        self.assertIs(window.stack.currentWidget(), window.welcome)
+        self.assertTrue(window.dock.isHidden())
         window.close()
 
     def test_scene_editor_returns_edited_scene(self):
         app()
-        from screensync.gui.dialogs import SceneEditor
+        from screensync.gui.views.scenes import SceneEditor
 
         editor = SceneEditor(ScenePreset("Test", [SceneStop((1, 2, 3), 500, 2, 1)]), lambda _scene: None)
         editor._add()

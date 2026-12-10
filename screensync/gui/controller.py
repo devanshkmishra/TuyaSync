@@ -27,18 +27,19 @@ from screensync.screen_sync.config_manager import ConfigManager
 from screensync.screen_sync.coordinator import Coordinator
 
 
-MODE_LABELS = {"off": "Manual", "screen": "Screen", "music": "Music", "album_art": "Album Art", "scenes": "Scenes"}
+MODE_LABELS = {"off": "Colour", "screen": "Screen", "music": "Music", "album_art": "Album Art", "scenes": "Scenes"}
 
+# Screen styles: engine value -> (name, one-line tooltip).
 ALGORITHM_GUIDE = {
-    "Saturated": ("Recommended", "Favours colourful scene content and down-weights grey UI, subtitles, and isolated white pixels. The best starting point for movies, games, and desktop use."),
-    "Edge": ("Outer edges", "Reads mostly the outer part of the display, so centred text and app windows matter less. Feels the most like cinematic bias lighting."),
-    "Vibrant": ("Dominant colour", "Picks one strong colour instead of averaging everything. Punchy for animation and colourful games; less faithful on mixed scenes."),
-    "Legacy": ("Classic", "The original weighted average. Calm and familiar, but less vivid on mixed scenes."),
+    "Saturated": ("Rich", "Colourful content wins; grey UI and subtitles count less."),
+    "Edge": ("Edges", "Reads the outer edges of the display, like bias lighting."),
+    "Vibrant": ("Dominant", "One strong colour instead of a blend."),
+    "Legacy": ("Average", "A calm weighted average of the whole screen."),
 }
 RESPONSE_GUIDE = {
-    "Responsive": ("Fast", "Short transitions that follow cuts and movement closely."),
-    "Balanced": ("Recommended", "Smooths small changes but speeds up on big scene cuts. The best everyday compromise."),
-    "Cinematic": ("Smooth", "Long, blended transitions for films and slow content where instant changes feel distracting."),
+    "Responsive": ("Fast", "Short transitions that follow every cut."),
+    "Balanced": ("Balanced", "Smooths small changes, quick on big cuts."),
+    "Cinematic": ("Smooth", "Long, blended transitions."),
 }
 PRIMARY_ALGORITHMS = tuple(ALGORITHM_GUIDE)
 COLOUR_RESPONSES = ("Immediate flash", "Smooth blend")
@@ -63,6 +64,7 @@ class AppController(QObject):
     manualResult = Signal(bool, str)
     busyChanged = Signal(bool)
     savedColoursChanged = Signal()
+    powerChanged = Signal(bool)
 
     def __init__(
         self,
@@ -113,6 +115,8 @@ class AppController(QObject):
         self.manual_rgb = (255, 255, 255)
         self.manual_brightness = 100.0
         self.manual_temperature = 500.0
+        self.manual_kind = "colour"  # colour | white: which LEDs the manual setting uses
+        self.light_on = True
         self.saved_colours: list[tuple[int, int, int]] = []
         self._load_preferences()
 
@@ -155,7 +159,7 @@ class AppController(QObject):
 
     def switch_mode(self, name: str, scene_override: ScenePreset | None = None) -> bool:
         if name != "off" and not self.has_light():
-            self.notice.emit("Add a light first. Open Settings → Light to connect one.", "error")
+            self.notice.emit("Add a light first", "error")
             return False
         if name == "music":
             self._apply_music()
@@ -179,6 +183,8 @@ class AppController(QObject):
             self.notice.emit(str(error), "error")
             self.modeChanged.emit(self.active_mode)
             return False
+        if name != "off":
+            self._lit()
         self.modeChanged.emit(self.active_mode)
         return True
 
@@ -359,7 +365,7 @@ class AppController(QObject):
 
     def _manual(self, method: str, *args) -> None:
         if not self.has_light():
-            self.notice.emit("Add a light first. Open Settings → Light to connect one.", "error")
+            self.notice.emit("Add a light first", "error")
             return
         if self.active_mode != "off":
             self.switch_mode("off")
@@ -376,11 +382,20 @@ class AppController(QObject):
         threading.Thread(target=run, name="ManualCommand", daemon=True).start()
 
     def power(self, on: bool) -> None:
-        self._manual("turn_on" if on else "turn_off")
+        self.light_on = bool(on)
+        self.powerChanged.emit(self.light_on)
+        if not on:
+            self._manual("turn_off")
+        elif self.manual_kind == "white":
+            self.set_manual_white()
+        else:
+            self.set_manual_colour()
 
     def set_manual_colour(self, rgb=None, brightness: float | None = None) -> None:
         if rgb is not None:
             self.manual_rgb = tuple(int(value) for value in rgb)
+        self.manual_kind = "colour"
+        self._lit()
         if brightness is not None:
             self.manual_brightness = float(brightness)
         level = max(0.01, min(1.0, self.manual_brightness / 100))
@@ -392,8 +407,22 @@ class AppController(QObject):
             self.manual_brightness = float(brightness)
         if temperature is not None:
             self.manual_temperature = float(temperature)
+        self.manual_kind = "white"
+        self._lit()
         self._manual("set_white", int(round(self.manual_brightness * 10)), int(round(self.manual_temperature)))
         self._save_timer.start()
+
+    def _lit(self) -> None:
+        """Setting a colour or white level turns the light on."""
+        if not self.light_on:
+            self.light_on = True
+            self.powerChanged.emit(True)
+
+    def set_manual_brightness(self, brightness: float) -> None:
+        if self.manual_kind == "white":
+            self.set_manual_white(brightness=brightness)
+        else:
+            self.set_manual_colour(brightness=brightness)
 
     # --------------------------------------------------------- saved colours
 
@@ -444,14 +473,13 @@ class AppController(QObject):
             self.saved_colours.insert(0, colour)
             self.savedColoursChanged.emit()
             self._save_preferences()
-            self.notice.emit(f"{text} is already in your quick colours.", "info")
+            self.notice.emit(f"{text} is already saved", "info")
             return True
         self.saved_colours.insert(0, colour)
         del self.saved_colours[MAX_SAVED_COLOURS:]
         self.savedColoursChanged.emit()
         self._save_preferences()
-        where = " Find it on the Manual page." if self.active_mode != "off" else ""
-        self.notice.emit(f"Saved {text} to quick colours.{where}", "success")
+        self.notice.emit(f"Saved {text}", "success")
         return True
 
     def remove_saved_colour(self, rgb) -> None:
@@ -544,6 +572,8 @@ class AppController(QObject):
                 self.manual_rgb = tuple(int(max(0, min(255, value))) for value in rgb)
             self.manual_brightness = float(manual.get("brightness", self.manual_brightness))
             self.manual_temperature = float(manual.get("temperature", self.manual_temperature))
+            if manual.get("kind") in ("colour", "white"):
+                self.manual_kind = manual["kind"]
             saved = manual.get("saved_colours", [])
             if isinstance(saved, list):
                 for item in saved:
@@ -566,6 +596,7 @@ class AppController(QObject):
                 "rgb": list(self.manual_rgb),
                 "brightness": self.manual_brightness,
                 "temperature": self.manual_temperature,
+                "kind": self.manual_kind,
                 "saved_colours": [list(colour) for colour in self.saved_colours],
             },
         }

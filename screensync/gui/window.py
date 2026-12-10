@@ -1,244 +1,39 @@
-"""The main window: a sidebar of modes beside the selected page."""
+"""The main window: the light on top, five ways to drive it, and the controls for the chosen one."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import sys
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
-from PySide6.QtWidgets import (
-    QAbstractButton,
-    QFileDialog,
-    QFrame,
-    QGraphicsOpacityEffect,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QMessageBox,
-    QScrollArea,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
 
-from screensync.gui import icons
-from screensync.gui.controller import MODE_LABELS, AppController
-from screensync.gui.dialogs import LightDialog
-from screensync.gui.pages.album_art import AlbumArtPage
-from screensync.gui.pages.manual import ManualPage
-from screensync.gui.pages.music import MusicPage
-from screensync.gui.pages.scenes import ScenesPage
-from screensync.gui.pages.screen import ScreenPage
-from screensync.gui.pages.settings import PROFILE_FILTER, SettingsPage
-from screensync.gui.pages.welcome import WelcomePage
-from screensync.gui.widgets import StatusDot, button, label, repolish, tokens
-from screensync.light_profiles import ProfileStoreError
+from screensync.gui import style
+from screensync.gui.controller import LIVE_COLOUR_MODES, AppController
+from screensync.gui.controls import Batten, IconButton, ModeTile, PowerButton, Toast, kelvin_rgb, label
+from screensync.gui.views.album import AlbumView
+from screensync.gui.views.colour import ColourView
+from screensync.gui.views.music import MusicView
+from screensync.gui.views.scenes import ScenesView, scene_colours
+from screensync.gui.views.screen import ScreenView
+from screensync.gui.views.settings import Dot, SettingsView, WelcomeView
 
-ICON_PATH = Path(__file__).resolve().parent.parent / "assets" / "tuyasync-app-icon.png"
-NAV_ORDER = ("off", "screen", "music", "album_art", "scenes")
-NAV_HINTS = {
-    "off": "Pick a colour yourself",
-    "screen": "Follow your display",
-    "music": "Move with your audio",
-    "album_art": "Colours from Spotify",
-    "scenes": "Moods on the light",
-    "settings": "Light, calibration, more",
-}
+MODES = (("off", "Colour"), ("screen", "Screen"), ("music", "Music"), ("album_art", "Album"), ("scenes", "Scenes"))
 
 
-class NavButton(QAbstractButton):
-    """A sidebar entry with an icon, a hint, and a live indicator."""
+def dark_title_bar(window: QWidget) -> None:
+    """Ask Windows for a dark caption bar (macOS follows the app's dark colour scheme)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
 
-    def __init__(self, key: str, title: str):
-        super().__init__()
-        self.key = key
-        self.title = title
-        self.live = False
-        self.available = True
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(52)
-        self.setToolTip(NAV_HINTS.get(key, ""))
-        self._hover = False
-
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
-        return QSize(220, 52)
-
-    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        self._hover = True
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        self._hover = False
-        self.update()
-        super().leaveEvent(event)
-
-    def set_live(self, live: bool) -> None:
-        self.live = live
-        self.update()
-
-    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt naming
-        t = tokens()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(0, 2, 0, -2)
-        if self.isChecked():
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(t.surface_hover if t.dark else t.surface))
-            painter.drawRoundedRect(rect, 12, 12)
-            painter.setBrush(QColor(t.accent))
-            painter.drawRoundedRect(QRectF(rect.left(), rect.top() + 12, 3.5, rect.height() - 24), 2, 2)
-        elif self._hover:
-            painter.setPen(Qt.PenStyle.NoPen)
-            hover = QColor(t.surface_hover)
-            hover.setAlpha(150)
-            painter.setBrush(hover)
-            painter.drawRoundedRect(rect, 12, 12)
-
-        colour = t.text if self.isChecked() else t.secondary
-        if not self.available:
-            colour = t.tertiary
-        painter.drawPixmap(16, int(rect.center().y() - 10), icons.pixmap(self.key, colour, 20))
-
-        font = QFont(self.font())
-        font.setPixelSize(14)
-        font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
-        painter.setPen(QColor(t.text if self.isChecked() else t.text if self._hover else t.secondary))
-        painter.drawText(QRectF(48, rect.top() + 7, rect.width() - 80, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.title)
-        small = QFont(self.font())
-        small.setPixelSize(11)
-        painter.setFont(small)
-        painter.setPen(QColor(t.tertiary))
-        hint = NAV_HINTS.get(self.key, "") if self.available else "Unavailable on this computer"
-        painter.drawText(QRectF(48, rect.top() + 26, rect.width() - 80, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, hint)
-
-        if self.live:
-            centre = QRectF(rect.right() - 24, rect.center().y() - 5, 10, 10)
-            halo = QColor(t.success)
-            halo.setAlpha(70)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(halo)
-            painter.drawEllipse(centre.adjusted(-4, -4, 4, 4))
-            painter.setBrush(QColor(t.success))
-            painter.drawEllipse(centre)
-
-
-class LightStatus(QFrame):
-    """Connection status and power buttons at the foot of the sidebar."""
-
-    def __init__(self, controller: AppController, open_settings):
-        super().__init__()
-        self.controller = controller
-        self.setProperty("inset", True)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(10)
-        top = QHBoxLayout()
-        top.setSpacing(8)
-        self.dot = StatusDot(9)
-        top.addWidget(self.dot)
-        copy = QVBoxLayout()
-        copy.setSpacing(1)
-        self.name = label("No light", "heading")
-        self.detail = label("", "hint")
-        copy.addWidget(self.name)
-        copy.addWidget(self.detail)
-        top.addLayout(copy, 1)
-        layout.addLayout(top)
-        self.power_row = QHBoxLayout()
-        self.power_row.setSpacing(6)
-        self.on_button = button("On", None, lambda: controller.power(True))
-        self.on_button.setIcon(icons.icon("power", tokens().secondary, 14))
-        self.off_button = button("Off", None, lambda: controller.power(False))
-        self.add_button = button("Add a light", "primary", open_settings)
-        self.power_row.addWidget(self.on_button, 1)
-        self.power_row.addWidget(self.off_button, 1)
-        self.power_row.addWidget(self.add_button, 1)
-        layout.addLayout(self.power_row)
-
-    def refresh(self, info: dict) -> None:
-        t = tokens()
-        has_light = self.controller.has_light()
-        profiles = self.controller.profiles()
-        self.on_button.setVisible(has_light)
-        self.off_button.setVisible(has_light)
-        self.add_button.setVisible(not has_light)
-        if not has_light:
-            self.dot.set_colour(t.tertiary)
-            self.name.setText("No light connected")
-            self.detail.setText("Add one to get started")
-            return
-        self.name.setText(profiles[0].name if profiles else "Tuya light")
-        connected = bool(info.get("connected"))
-        state = str(info.get("state", "")).lower()
-        if connected:
-            self.dot.set_colour(t.success)
-            self.detail.setText(f"Connected · {info.get('ip', '')}")
-        elif state in {"connecting", "discovering", "reconnecting"}:
-            self.dot.set_colour(t.warning)
-            self.detail.setText(state.title() + "…")
-        else:
-            self.dot.set_colour(t.danger)
-            self.detail.setText("Not connected")
-        self.setToolTip(str(info.get("message", "")))
-
-
-class Toast(QLabel):
-    def __init__(self, parent: QWidget):
-        super().__init__(parent)
-        self.setObjectName("Toast")
-        self.setWordWrap(True)
-        self.setMaximumWidth(520)
-        self.hide()
-        self._effect = QGraphicsOpacityEffect(self)
-        self.setGraphicsEffect(self._effect)
-        self._fade = QPropertyAnimation(self._effect, b"opacity", self)
-        self._fade.setDuration(220)
-        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self._hide)
-        self._fade.finished.connect(self._faded)
-
-    def show_message(self, text: str, level: str = "info") -> None:
-        self.setText(text)
-        self.setProperty("level", level)
-        repolish(self)
-        self.adjustSize()
-        self.place()
-        start = 0.0 if self.isHidden() else self._effect.opacity()
-        self.show()
-        self.raise_()
-        self._fade.stop()
-        self._fade.setStartValue(start)
-        self._fade.setEndValue(1.0)
-        self._fade.start()
-        self._timer.start(6000 if level == "error" else 3500)
-
-    def _hide(self) -> None:
-        self._fade.stop()
-        self._fade.setStartValue(self._effect.opacity())
-        self._fade.setEndValue(0.0)
-        self._fade.start()
-
-    def _faded(self) -> None:
-        if self._fade.endValue() == 0.0:
-            self.hide()
-
-    def mousePressEvent(self, _event) -> None:  # noqa: N802 - Qt naming
-        self._timer.stop()
-        self._hide()
-
-    def place(self) -> None:
-        parent = self.parentWidget()
-        if parent is None:
-            return
-        self.adjustSize()
-        x = (parent.width() - self.width()) // 2
-        y = parent.height() - self.height() - 24
-        self.move(max(16, x), y)
+        value = ctypes.c_int(1)
+        for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (new, old builds)
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(int(window.winId()), attribute, ctypes.byref(value), ctypes.sizeof(value)) == 0:
+                break
+    except Exception:
+        pass
 
 
 class MainWindow(QMainWindow):
@@ -248,148 +43,198 @@ class MainWindow(QMainWindow):
         self.tray = None
         self._quitting = False
         self.setWindowTitle("TuyaSync")
-        self.resize(1120, 800)
-        self.setMinimumSize(920, 640)
+        self.resize(1040, 820)
+        self.setMinimumSize(860, 640)
 
         root = QWidget()
-        root_layout = QHBoxLayout(root)
-        root_layout.setContentsMargins(0, 0, 0, 0)
-        root_layout.setSpacing(0)
-        self.sidebar = self._build_sidebar()
-        root_layout.addWidget(self.sidebar)
+        root.setObjectName("Root")
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        top = QWidget()
+        top_layout = QVBoxLayout(top)
+        top_layout.setContentsMargins(28, 18, 28, 4)
+        top_layout.setSpacing(6)
+
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        self.light_name = label("", "name")
+        self.status_dot = Dot(8)
+        self.address = label("", "value")
+        header.addWidget(self.light_name)
+        header.addWidget(self.status_dot)
+        header.addWidget(self.address)
+        header.addStretch(1)
+        self.power = PowerButton()
+        self.power.setChecked(controller.light_on)
+        self.power.clicked.connect(lambda checked: controller.power(checked))
+        header.addWidget(self.power)
+        self.gear = IconButton("gear", 36, "Settings", checkable=True)
+        self.gear.clicked.connect(lambda: self.open_settings() if self.gear.isChecked() else self.close_settings())
+        header.addWidget(self.gear)
+        top_layout.addLayout(header)
+
+        self.batten = Batten(150)
+        self.batten.clicked.connect(lambda: self.power.click())
+        top_layout.addWidget(self.batten)
+
+        dock = QHBoxLayout()
+        dock.setContentsMargins(0, 0, 0, 0)
+        dock.setSpacing(10)
+        self.tiles: dict[str, ModeTile] = {}
+        for key, text in MODES:
+            tile = ModeTile(key, text)
+            tile.clicked.connect(lambda _c=False, k=key: self.show_mode(k))
+            dock.addWidget(tile)
+            self.tiles[key] = tile
+        self.dock = QWidget()
+        self.dock.setLayout(dock)
+        top_layout.addWidget(self.dock)
+        outer.addWidget(top)
+
         self.stack = QStackedWidget()
-        root_layout.addWidget(self.stack, 1)
-
-        self.pages = {
-            "off": ManualPage(controller),
-            "screen": ScreenPage(controller),
-            "music": MusicPage(controller),
-            "album_art": AlbumArtPage(controller),
-            "scenes": ScenesPage(controller),
-            "settings": SettingsPage(controller, self.quit_app),
+        self.views = {
+            "off": ColourView(controller),
+            "screen": ScreenView(controller),
+            "music": MusicView(controller),
+            "album_art": AlbumView(controller),
+            "scenes": ScenesView(controller),
         }
-        for page in self.pages.values():
-            self.stack.addWidget(page)
+        for view in self.views.values():
+            self.stack.addWidget(view)
+        self.settings = SettingsView(controller, self.quit_app, self.close_settings)
+        self.stack.addWidget(self.settings)
+        self.welcome = WelcomeView(controller, self.add_light, self.settings.light.import_profile)
+        self.stack.addWidget(self.welcome)
+        outer.addWidget(self.stack, 1)
 
-        self.outer = QStackedWidget()
-        self.outer.addWidget(root)
-        welcome = QScrollArea()
-        welcome.setWidgetResizable(True)
-        welcome.setFrameShape(QFrame.Shape.NoFrame)
-        welcome.setWidget(WelcomePage(self.add_light, self.import_profile, self.show_main))
-        self.outer.addWidget(welcome)
-        self.setCentralWidget(self.outer)
-        self.toast = Toast(self.outer)
+        self.toast = Toast(root)
+        self.current = "off"
 
-        controller.modeChanged.connect(self.on_mode)
         controller.notice.connect(self.toast.show_message)
-        controller.tick.connect(self.refresh)
-        controller.profilesChanged.connect(self._profiles_changed)
+        controller.modeChanged.connect(self.on_mode)
+        controller.tick.connect(self.on_tick)
+        controller.profilesChanged.connect(self.update_light_state)
+        controller.powerChanged.connect(self._sync_power)
+        controller.manualResult.connect(self._manual_result)
 
-        start = controller.active_mode
-        self.navigate("screen" if start == "off" else start)
-        self.on_mode(start)
-        if controller.profile_store is not None and not controller.profiles():
-            self.outer.setCurrentIndex(1)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
+        for i, (key, _text) in enumerate(MODES, start=1):
+            QShortcut(QKeySequence(f"Ctrl+{i}"), self, activated=lambda k=key: self.show_mode(k))
+
+        self.update_light_state()
+        self.on_mode(controller.active_mode)
+        self.show_mode(controller.active_mode if controller.has_light() else "off")
         if controller.startup_error:
-            QTimer.singleShot(400, lambda: self.toast.show_message(controller.startup_error, "error"))
+            self.toast.show_message(controller.startup_error, "error")
 
-    # ----------------------------------------------------------- structure
+    # ---------------------------------------------------------------- navigation
 
-    def _build_sidebar(self) -> QWidget:
-        sidebar = QWidget()
-        sidebar.setObjectName("Sidebar")
-        sidebar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        sidebar.setFixedWidth(256)
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(16, 22, 16, 16)
-        layout.setSpacing(4)
+    def show_mode(self, key: str) -> None:
+        if not self.controller.has_light():
+            self.stack.setCurrentWidget(self.welcome)
+            return
+        self.current = key
+        self.gear.setChecked(False)
+        for k, tile in self.tiles.items():
+            tile.setChecked(k == key)
+        self.stack.setCurrentWidget(self.views[key])
+        self.views[key].refresh(self.controller.coordinator.metrics_snapshot(), self.controller.device_info())
 
-        brand = QHBoxLayout()
-        brand.setSpacing(10)
-        logo = QLabel()
-        pixmap = QPixmap(str(ICON_PATH))
-        if not pixmap.isNull():
-            ratio = self.devicePixelRatioF() or 1.0
-            scaled = pixmap.scaled(int(30 * ratio), int(30 * ratio), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            scaled.setDevicePixelRatio(ratio)
-            logo.setPixmap(scaled)
-        brand.addWidget(logo)
-        brand.addWidget(label("TuyaSync", "brand"))
-        brand.addStretch(1)
-        layout.addLayout(brand)
-        layout.addSpacing(22)
-        layout.addWidget(label("MODES", "caption"))
-        layout.addSpacing(4)
+    def open_settings(self, tab: str | None = None) -> None:
+        self.gear.setChecked(True)
+        for tile in self.tiles.values():
+            tile.setChecked(False)
+        if tab:
+            self.settings.show_tab("light" if tab == "light" else tab)
+        self.stack.setCurrentWidget(self.settings)
 
-        self.nav: dict[str, NavButton] = {}
-        for key in NAV_ORDER:
-            item = NavButton(key, MODE_LABELS[key])
-            item.available = self.controller.mode_available(key)
-            item.clicked.connect(lambda _checked=False, k=key: self.navigate(k))
-            self.nav[key] = item
-            layout.addWidget(item)
-        layout.addStretch(1)
-        settings = NavButton("settings", "Settings")
-        settings.clicked.connect(lambda _checked=False: self.navigate("settings"))
-        self.nav["settings"] = settings
-        layout.addWidget(settings)
-        layout.addSpacing(10)
-        self.light_status = LightStatus(self.controller, lambda: self.open_settings("light"))
-        layout.addWidget(self.light_status)
-        return sidebar
+    def close_settings(self) -> None:
+        self.gear.setChecked(False)
+        self.show_mode(self.current)
 
-    # ------------------------------------------------------------ behaviour
+    def add_light(self) -> None:
+        self.settings.light.add_light()
 
-    def navigate(self, key: str) -> None:
-        for name, item in self.nav.items():
-            item.setChecked(name == key)
-        self.stack.setCurrentWidget(self.pages[key])
+    # ---------------------------------------------------------------- state
 
-    def open_settings(self, tab: str = "light") -> None:
-        self.show_main()
-        self.navigate("settings")
-        self.pages["settings"].show_tab(tab)
-
-    def show_main(self) -> None:
-        self.outer.setCurrentIndex(0)
+    def update_light_state(self) -> None:
+        has_light = self.controller.has_light()
+        profiles = self.controller.profiles()
+        self.light_name.setText(profiles[0].name if profiles else "TuyaSync")
+        for tile in self.tiles.values():
+            tile.setEnabled(has_light and self.controller.mode_available(tile.key))
+        self.power.setVisible(has_light)
+        self.dock.setVisible(has_light)
+        if not has_light:
+            self.stack.setCurrentWidget(self.welcome)
+            self.status_dot.hide()
+            self.address.setText("")
+        else:
+            self.status_dot.show()
+            if self.stack.currentWidget() is self.welcome:
+                self.show_mode(self.current)
 
     def on_mode(self, mode: str) -> None:
-        for name, item in self.nav.items():
-            item.set_live(name == mode and mode != "off")
-        for page in self.pages.values():
-            page.on_mode(mode)
+        for view in self.views.values():
+            view.on_mode(mode)
         if self.tray:
             self.tray.refresh()
 
-    def refresh(self, snapshot: dict, info: dict) -> None:
-        self.light_status.refresh(info)
-        page = self.stack.currentWidget()
-        if self.isVisible() and self.outer.currentIndex() == 0:
-            page.refresh(snapshot, info)
+    def _sync_power(self, on: bool) -> None:
+        self.power.blockSignals(True)
+        self.power.setChecked(on)
+        self.power.blockSignals(False)
 
-    def _profiles_changed(self) -> None:
-        if self.controller.profiles() and self.outer.currentIndex() == 1:
-            self.show_main()
-            self.navigate("screen")
+    def _manual_result(self, ok: bool, detail: str) -> None:
+        if not ok:
+            self.toast.show_message(f"The light didn't respond: {detail}", "error")
 
-    def add_light(self) -> None:
-        def save(fields):
-            profile = self.controller.add_profile(**fields)
-            self.controller.notice.emit(f"Saved {profile.name}. Connecting over your network…", "success")
+    def light_picture(self, snapshot: dict) -> tuple[list, float, bool, bool]:
+        c = self.controller
+        mode = c.active_mode
+        if not c.has_light():
+            return [(0, 0, 0)], 0.0, False, False
+        if mode == "off":
+            if c.manual_kind == "white":
+                colours = [kelvin_rgb(c.manual_temperature / 1000)]
+            else:
+                colours = [c.manual_rgb]
+            return colours, c.manual_brightness / 100, c.light_on, False
+        if mode == "scenes":
+            scene = c.selected_scene()
+            return (scene_colours(scene) if scene else [(255, 255, 255)]), c.scene_brightness / 100, True, True
+        if mode in LIVE_COLOUR_MODES:
+            rgb = snapshot.get("final_rgb") or (0, 0, 0)
+            peak = max(rgb) if max(rgb) > 0 else 0
+            full = tuple(int(v * 255 / peak) for v in rgb) if peak else (0, 0, 0)
+            return [full], peak / 255, True, False
+        return [(255, 255, 255)], 1.0, True, False
 
-        LightDialog(save, self).exec()
+    def on_tick(self, snapshot: dict, info: dict) -> None:
+        colours, level, on, moving = self.light_picture(snapshot)
+        self.batten.set_state(colours, level, on, moving)
+        live = max(colours, key=lambda c: max(c) + 0.3 * (max(c) - min(c))) if colours else (255, 255, 255)
+        for key, tile in self.tiles.items():
+            tile.set_running(key == self.controller.active_mode and key != "off", live)
+        if self.controller.has_light():
+            connected = bool(info.get("connected"))
+            self.status_dot.set_colour(style.OK if connected else style.DANGER)
+            self.status_dot.setToolTip(str(info.get("message", "")))
+            self.address.setText(str(info.get("ip", "")) if connected else str(info.get("message") or "Offline"))
+        current = self.stack.currentWidget()
+        if current in self.views.values() or current is self.settings:
+            current.refresh(snapshot, info)
+        if current is self.views["off"]:
+            self.views["off"].sync()
 
-    def import_profile(self) -> None:
-        source, _ = QFileDialog.getOpenFileName(self, "Import a TuyaSync light profile", "", PROFILE_FILTER)
-        if not source:
-            return
-        try:
-            profile = self.controller.import_profile(source)
-        except ProfileStoreError as error:
-            QMessageBox.warning(self, "Couldn't import the light", str(error))
-            return
-        self.controller.notice.emit(f"{profile.name} is ready on this computer.", "success")
+    # ---------------------------------------------------------------- window
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        dark_title_bar(self)
 
     def bring_to_front(self) -> None:
         self.show()
@@ -397,16 +242,11 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        super().resizeEvent(event)
-        if self.toast.isVisible():
-            self.toast.place()
-
-    def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+    def closeEvent(self, event) -> None:  # noqa: N802
         if self._quitting or self.tray is None:
-            self._quitting = True
             self.controller.shutdown()
             event.accept()
+            QApplication.instance().quit()
             return
         event.ignore()
         self.hide()
@@ -414,9 +254,14 @@ class MainWindow(QMainWindow):
 
     def quit_app(self) -> None:
         self._quitting = True
+        self.controller.shutdown()
         if self.tray:
             self.tray.hide()
-        self.close()
-        from PySide6.QtWidgets import QApplication
+        QApplication.instance().quit()
 
-        QApplication.quit()
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.toast.isVisible():
+            self.toast.move((self.centralWidget().width() - self.toast.width()) // 2, self.centralWidget().height() - self.toast.height() - 24)
+
+

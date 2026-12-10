@@ -14,11 +14,10 @@ ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 
 def tray_icon() -> QIcon:
-    if sys.platform == "darwin":
-        icon = QIcon(str(ASSETS_DIR / "tuyasync-menubar.png"))
-        icon.setIsMask(True)
-        return icon
-    return QIcon(str(ASSETS_DIR / "tuyasync-menubar-white.png"))
+    """Always the white glyph: TuyaSync's menu bar icon stays white, even on a light menu bar."""
+    icon = QIcon(str(ASSETS_DIR / "tuyasync-menubar-white.png"))
+    icon.setIsMask(False)
+    return icon
 
 
 class Tray(QSystemTrayIcon):
@@ -37,7 +36,7 @@ class Tray(QSystemTrayIcon):
         self.modes.setExclusive(True)
         self.mode_actions: dict[str, QAction] = {}
         for key in ("screen", "music", "album_art", "scenes", "off"):
-            text = "Stop automatic modes" if key == "off" else MODE_LABELS[key]
+            text = "Stop" if key == "off" else MODE_LABELS[key]
             action = menu.addAction(text)
             action.setCheckable(key != "off")
             if key != "off":
@@ -47,8 +46,8 @@ class Tray(QSystemTrayIcon):
         menu.addSeparator()
         self.save_colour = menu.addAction("Save current colour", self._save_colour)
         menu.addSeparator()
-        menu.addAction("Turn light on", lambda: controller.power(True))
-        menu.addAction("Turn light off", lambda: controller.power(False))
+        menu.addAction("Light on", lambda: controller.power(True))
+        menu.addAction("Light off", lambda: controller.power(False))
         menu.addSeparator()
         menu.addAction("Open TuyaSync", window.bring_to_front)
         menu.addAction("Settings…", lambda: (window.bring_to_front(), window.open_settings("light")))
@@ -70,13 +69,13 @@ class Tray(QSystemTrayIcon):
         rgb = self.controller.current_light_colour()
         if self.controller.save_current_colour() and rgb is not None and not self.window.isVisible() and self.supportsMessages():
             hex_text = "#%02X%02X%02X" % rgb
-            self.showMessage("Colour saved", f"{hex_text} is in your quick colours on the Manual page.", self.icon(), 3000)
+            self.showMessage("Colour saved", hex_text, self.icon(), 3000)
 
     def refresh(self) -> None:
         mode = self.controller.active_mode
         info = self.controller.device_info()
         connection = "Connected" if info.get("connected") else "Not connected"
-        running = MODE_LABELS.get(mode, "Manual") if mode != "off" else "No mode running"
+        running = MODE_LABELS.get(mode, "Manual") if mode != "off" else "Colour"
         self.status.setText(f"{running} · {connection}")
         self.setToolTip(f"TuyaSync · {running}")
         self.save_colour.setEnabled(self.controller.can_save_current_colour())
@@ -97,4 +96,4 @@ class Tray(QSystemTrayIcon):
             return
         self._told_hidden = True
         where = "menu bar" if sys.platform == "darwin" else "system tray"
-        self.showMessage("TuyaSync is still running", f"Your light keeps syncing. Open TuyaSync from the {where}.", self.icon(), 4000)
+        self.showMessage("TuyaSync is still running", f"It lives in the {where}.", self.icon(), 4000)
