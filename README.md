@@ -28,9 +28,8 @@ The first launch may ask for normal platform permissions:
 
 ## First run
 
-TuyaSync starts in `Off`. On a new installation it opens a short light setup
-guide. You can either import an existing profile or enter a new light's
-credentials.
+TuyaSync starts on the Colour tile with no automatic mode running. Without a
+light it shows two choices: **Import profile** or **Enter keys**.
 
 For a new physical light, pair it in Smart Life or Tuya Smart first, then use
 TinyTuya's one-time setup wizard to obtain that light's Device ID and Local Key.
@@ -59,54 +58,55 @@ private VPN.
 ## Controlling the light from an Android phone
 
 The [Android app](android/README.md) replaces Smart Life for this light over the
-home Wi-Fi. In **Light profiles**, choose **Share to phone** and scan the QR code
+home Wi-Fi. In **Settings → Light**, tap the phone icon on the light and scan the QR code
 with the app (or run `python -m screensync.phone_share` to print the code in a
 terminal). The QR code contains the Local Key, so close it once scanned.
 
 ## Features
 
-- **Screen** — ambient color from the selected display, with saturated color
-  analysis, black-bar and subtitle/static-UI handling, smoothing, deadband,
-  adaptive timing, brightness shaping, and optional dedicated-white routing.
+- **Colour** — colour wheel, brightness and white-temperature tracks, presets,
+  and saved colours (right-click one to remove it).
+- **Screen** — ambient colour from the selected display, with four styles
+  (shown as previews), three response curves, black-bar and subtitle handling,
+  and every fine-tuning control behind **Fine-tune**.
 - **Music** — local system-audio analysis with palette mapping and adaptive
-  normalization.
+  normalisation.
 - **Album Art** — reads local Spotify desktop metadata and artwork; it does not
   sign in to Spotify's Web API.
-- **Scenes** — sends hardware-executed scene payloads to the light, including
-  built-in and custom scenes.
-- **Manual** — power, color, white temperature, and brightness, available
-  whenever no automatic mode is running.
-- **Exclusive mode ownership** — only one of `Screen`, `Music`, `Album Art`, or
-  `Scenes` can control the light automatically at a time. The sidebar marks the
-  one that is live; browsing a mode's settings never starts it.
-- **Resilient LAN control** — persistent TinyTuya connection, serialized
+- **Scenes** — one click plays a scene on the light itself; right-click to edit,
+  duplicate or delete, and **New** to build one.
+- **Save the live colour** — while Screen, Music or Album Art runs, the colour
+  dot next to the mode's name saves what the light is showing.
+- **Exclusive mode ownership** — only one mode drives the light at a time. The
+  running mode's tile glows in the light's colour; browsing a mode never starts it.
+- **Resilient LAN control** — persistent TinyTuya connection, serialised
   latest-value-wins output, reconnect/backoff, and automatic IP rediscovery.
-- **Menu bar / system tray** — switch modes and power the light while the
-  window is closed. Closing the window keeps TuyaSync running there.
-- **Interface** — a native Qt (PySide6) app that follows the system's light or
-  dark appearance. Every change applies live and is saved automatically.
-- **Cross-platform packaging** — native macOS app and Windows executable built
-  separately for each operating system.
+- **Menu bar / system tray** — a white icon; switch modes, save the colour and
+  power the light while the window is closed.
+- **Dark everywhere** — one dark design on macOS and Windows, whatever the
+  system appearance. Every change applies live and is saved automatically.
 
-### Screen mode
+### Desktop
 
-![TuyaSync Screen mode](docs/screenshots/screen-mode.png)
+![Colour](docs/screenshots/colour.png)
+![Screen](docs/screenshots/screen.png)
+![Music](docs/screenshots/music.png)
+![Album Art](docs/screenshots/album-art.png)
+![Scenes](docs/screenshots/scenes.png)
+![Settings](docs/screenshots/settings-light.png)
 
-### Music mode
+### Android
 
-![TuyaSync Music mode](docs/screenshots/music-mode.png)
+<p>
+<img src="docs/screenshots/android-white.png" width="24%">
+<img src="docs/screenshots/android-colour.png" width="24%">
+<img src="docs/screenshots/android-scenes.png" width="24%">
+<img src="docs/screenshots/android-music.png" width="24%">
+</p>
 
-### Album Art mode
-
-![TuyaSync Album Art mode](docs/screenshots/album-art-mode.png)
-
-### Scenes
-
-![TuyaSync Scenes](docs/screenshots/scenes-mode.png)
-
-### First-run setup
-
-![TuyaSync first-run setup guide](docs/screenshots/setup-guide.png)
+`python tools/ui_preview.py docs/screenshots` renders the desktop screens with a
+fake light; `cd android && ./gradlew -p preview run --args=../docs/screenshots`
+renders the Android ones on the desktop JVM.
 
 ## Build from source
 
