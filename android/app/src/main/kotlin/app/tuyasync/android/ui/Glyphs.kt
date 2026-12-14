@@ -22,7 +22,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Line icons on a 24-unit grid, drawn the same way as the desktop app's glyphs. */
-enum class G { Power, Sun, Thermo, Drop, Bulb, Sparkle, Wave, Gear, Plus, Timer, Back, Qr, File, Keys, Wifi, Trash, Refresh, Check, Close, Play, Stop, Mic, Moon }
+enum class G { Power, Sun, Thermo, Drop, Bulb, Sparkle, Wave, Gear, Plus, Timer, Back, Qr, File, Keys, Wifi, Trash, Refresh, Check, Close, Play, Stop, Mic, Moon, Screen, Disc, Phone, Bars, Pencil }
 
 @Composable
 fun Glyph(glyph: G, tint: Color, size: Dp = 22.dp, modifier: Modifier = Modifier) {
@@ -153,6 +153,27 @@ fun DrawScope.drawGlyph(glyph: G, c: Color, strokeWidth: Float = 1.8f) {
             }
             G.Play -> drawPath(Path().apply { moveTo(8.5f, 5.5f); lineTo(18.5f, 12f); lineTo(8.5f, 18.5f); close() }, c)
             G.Stop -> drawRoundRect(c, Offset(6.5f, 6.5f), Size(11f, 11f), CornerRadius(2.2f))
+            G.Screen -> {
+                drawRoundRect(c, Offset(3.5f, 5f), Size(17f, 11.5f), CornerRadius(2.2f), style = st)
+                line(9f, 20f, 15f, 20f); line(12f, 16.5f, 12f, 20f)
+            }
+            G.Disc -> {
+                circle(12f, 12f, 8.5f)
+                circle(12f, 12f, 2.4f)
+                drawArc(c, 200f, 70f, false, Offset(6.5f, 6.5f), Size(11f, 11f), style = st)
+            }
+            G.Phone -> {
+                drawRoundRect(c, Offset(7f, 3.5f), Size(10f, 17f), CornerRadius(2.4f), style = st)
+                line(10.5f, 17.5f, 13.5f, 17.5f)
+            }
+            G.Bars -> {
+                drawRoundRect(c, Offset(3.5f, 5f), Size(17f, 14f), CornerRadius(2.2f), style = st)
+                drawRect(c, Offset(3.5f, 5f), Size(17f, 3f)); drawRect(c, Offset(3.5f, 16f), Size(17f, 3f))
+            }
+            G.Pencil -> {
+                poly(5f, 19f, 5.6f, 15.4f, 15.6f, 5.4f, 18.6f, 8.4f, 8.6f, 18.4f, close = true)
+                line(13.6f, 7.4f, 16.6f, 10.4f)
+            }
         }
     }
 }

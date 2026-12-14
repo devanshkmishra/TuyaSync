@@ -30,14 +30,19 @@ object Quick {
                     withTimeoutOrNull(6_000) { repository.connection.first { it is ConnectionState.Connected } } ?: return null
                     val known = withTimeoutOrNull(3_000) { repository.dps.first { it.containsKey(Dp.SWITCH) } }
                     val on = known?.get(Dp.SWITCH)?.booleanOrNull ?: false
+                    if (on) LiveService.stop(app)
                     repository.set(Ds22000.power(!on))
                     !on
                 }
-                OFF -> { repository.send(Ds22000.power(false)); false }
-                WARM -> { repository.send(Ds22000.power(true) + Ds22000.white(1000, 0)); true }
-                NIGHT -> { repository.send(Ds22000.power(true) + Ds22000.white(40, 0)); true }
+                OFF -> { LiveService.stop(app); repository.send(Ds22000.power(false)); false }
+                WARM -> {
+                    LiveService.stop(app); repository.send(Ds22000.power(true) + Ds22000.white(1000, 0)); true }
+                NIGHT -> {
+                    LiveService.stop(app); repository.send(Ds22000.power(true) + Ds22000.white(40, 0)); true }
                 SCENE -> {
-                    val scene = Scenes.BUILTIN.firstOrNull { it.name == app.prefs.lastScene } ?: Scenes.BUILTIN.first()
+                    LiveService.stop(app)
+                    val all = Scenes.BUILTIN + app.prefs.customScenes
+                    val scene = all.firstOrNull { it.name == app.prefs.lastScene } ?: Scenes.BUILTIN.first()
                     repository.send(*Ds22000.playScene(scene, app.prefs.sceneLevel).toTypedArray())
                     true
                 }

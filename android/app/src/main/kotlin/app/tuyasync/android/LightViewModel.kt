@@ -11,7 +11,6 @@ import app.tuyasync.core.Ds22000
 import app.tuyasync.core.Hsv
 import app.tuyasync.core.LightProfile
 import app.tuyasync.core.LightState
-import app.tuyasync.core.MusicEngine
 import app.tuyasync.core.MusicPalettes
 import app.tuyasync.core.ScenePreset
 import app.tuyasync.core.Scenes
@@ -29,14 +28,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.math.roundToInt
-
-/** The phone's music state, shown on the Music tab. */
-data class MusicState(
-    val listening: Boolean = false,
-    val palette: String = MusicPalettes.DEFAULT,
-    val levels: List<Float> = List(24) { 0f },
-    val colour: Triple<Int, Int, Int> = Triple(255, 255, 255),
-)
 
 class LightViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as TuyaSyncApp
@@ -57,17 +48,21 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
     private val _saved = MutableStateFlow(prefs.savedColours)
     val saved: StateFlow<List<Hsv>> = _saved.asStateFlow()
 
+    private val _customScenes = MutableStateFlow(prefs.customScenes)
+    val customScenes: StateFlow<List<ScenePreset>> = _customScenes.asStateFlow()
+
     private val _scene = MutableStateFlow(prefs.lastScene)
     val scene: StateFlow<String?> = _scene.asStateFlow()
     private val _sceneLevel = MutableStateFlow(prefs.sceneLevel)
     val sceneLevel: StateFlow<Int> = _sceneLevel.asStateFlow()
-    val scenes: List<ScenePreset> = Scenes.BUILTIN
+    val builtinScenes: List<ScenePreset> = Scenes.BUILTIN
 
-    private val engine = MusicEngine(MusicPalettes.ALL.getValue(prefs.palette.takeIf { it in MusicPalettes.ALL } ?: MusicPalettes.DEFAULT))
-    private val _music = MutableStateFlow(MusicState(palette = prefs.palette.takeIf { it in MusicPalettes.ALL } ?: MusicPalettes.DEFAULT))
-    val music: StateFlow<MusicState> = _music.asStateFlow()
-    private val mic = MicMusic(viewModelScope, engine, ::onMusicFrame)
-    private var lastLiveSent = 0L
+    val live: StateFlow<LiveStatus> = Live.status
+    val liveSettings: StateFlow<LiveSettings> = Live.settings
+    val nowPlaying: StateFlow<NowPlaying?> = Live.nowPlaying
+    private val _artAccess = MutableStateFlow(app.nowPlaying.hasAccess())
+    val artAccess: StateFlow<Boolean> = _artAccess.asStateFlow()
+    private var watchingArt = false
 
     private val _nearby = MutableStateFlow<List<DiscoveredDevice>>(emptyList())
     val nearby: StateFlow<List<DiscoveredDevice>> = _nearby.asStateFlow()
@@ -87,7 +82,7 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
             repository.dps.collect { dps ->
                 // Ignore echoes for a moment after the user touches a control, so sliders don't jump back.
                 if (SystemClock.elapsedRealtime() - lastTouch > 800) _light.value = LightState.from(dps)
-                if (_tab.value == null && dps.isNotEmpty()) _tab.value = tabFor(_light.value.mode)
+                if (_tab.value == null && dps.isNotEmpty()) selectTab(Live.status.value.mode?.let(::tabFor) ?: tabFor(_light.value.mode))
             }
         }
         viewModelScope.launch {
@@ -105,14 +100,39 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
         else -> Tab.White
     }
 
-    fun onScreen() = repository.acquire()
+    private fun tabFor(mode: LiveMode): Tab = when (mode) {
+        LiveMode.SCREEN -> Tab.Screen
+        LiveMode.MUSIC -> Tab.Music
+        LiveMode.ALBUM -> Tab.Album
+    }
+
+    fun onScreen() {
+        repository.acquire()
+        _artAccess.value = app.nowPlaying.hasAccess()
+        app.nowPlaying.recheck()
+        if (_tab.value == Tab.Album) watchArt(true)
+    }
+
     fun offScreen() {
-        stopMusic()
+        watchArt(false)
         repository.release(5_000)
     }
+
     fun retry() = repository.retry()
     fun dismissMessage() { _message.value = null }
-    fun selectTab(tab: Tab) { _tab.value = tab }
+    fun showMessage(text: String) { _message.value = text }
+
+    fun selectTab(tab: Tab) {
+        _tab.value = tab
+        watchArt(tab == Tab.Album)
+    }
+
+    /** Follow what's playing while the Album tab is open, so it shows the artwork before syncing starts. */
+    private fun watchArt(on: Boolean) {
+        if (on == watchingArt) return
+        watchingArt = on
+        if (on) app.nowPlaying.acquire() else app.nowPlaying.release()
+    }
 
     private fun touch() {
         lastTouch = SystemClock.elapsedRealtime()
@@ -120,7 +140,7 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPower(on: Boolean) {
         touch()
-        if (!on) stopMusic()
+        if (!on) stopLive()
         _light.update { it.copy(on = on) }
         repository.send(Ds22000.power(on))
     }
@@ -129,6 +149,10 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
     fun setBrightness(fraction: Float, done: Boolean) {
         val level = (fraction * 1000).roundToInt().coerceIn(Ds22000.MIN_BRIGHTNESS, 1000)
         val state = _light.value
+        if (Live.status.value.mode != null) {
+            updateLive { it.copy(level = level) }
+            return
+        }
         when (state.mode) {
             WorkMode.SCENE -> {
                 _sceneLevel.value = level
@@ -146,14 +170,14 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setWhite(brightness: Int, colourTemp: Int) {
         touch()
-        stopMusic()
+        stopLive()
         _light.update { it.copy(on = true, mode = WorkMode.WHITE, brightness = brightness, colourTemp = colourTemp) }
         outbox.trySend(Ds22000.power(true) + Ds22000.white(brightness, colourTemp))
     }
 
     fun setColour(hsv: Hsv) {
         touch()
-        stopMusic()
+        stopLive()
         _light.update { it.copy(on = true, mode = WorkMode.COLOUR, colour = hsv) }
         outbox.trySend(Ds22000.power(true) + Ds22000.colour(hsv))
     }
@@ -172,9 +196,9 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playScene(name: String) {
-        val scene = scenes.firstOrNull { it.name == name } ?: return
+        val scene = (builtinScenes + _customScenes.value).firstOrNull { it.name == name } ?: return
         touch()
-        stopMusic()
+        stopLive()
         _scene.value = name
         prefs.lastScene = name
         _light.update { it.copy(on = true, mode = WorkMode.SCENE) }
@@ -188,41 +212,46 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
         repository.send(Ds22000.countdown(seconds))
     }
 
-    // ------------------------------------------------------------------ music
-
-    /** Starts listening; the caller must already hold RECORD_AUDIO. */
-    fun startMusic() {
-        if (mic.running) return
-        repository.send(Ds22000.power(true), Ds22000.workMode(WorkMode.COLOUR))
-        if (mic.start()) {
-            _music.update { it.copy(listening = true) }
-            _light.update { it.copy(on = true) }
-        } else {
-            _message.value = "The microphone is busy"
-        }
+    /** Saves a scene made on the phone, replacing [previous] when editing, and plays it. */
+    fun saveScene(scene: ScenePreset, previous: String?) {
+        val list = _customScenes.value.toMutableList()
+        val at = list.indexOfFirst { it.name == previous }
+        if (at >= 0) list[at] = scene else list += scene
+        _customScenes.value = list
+        prefs.customScenes = list
+        playScene(scene.name)
     }
 
-    fun stopMusic() {
-        if (!mic.running) return
-        mic.stop()
-        _music.update { it.copy(listening = false, levels = List(24) { 0f }) }
+    fun deleteScene(name: String) {
+        _customScenes.value = _customScenes.value.filterNot { it.name == name }
+        prefs.customScenes = _customScenes.value
+    }
+
+    /** A free name for a new phone scene. */
+    fun newSceneName(): String {
+        val taken = (builtinScenes + _customScenes.value).map { it.name }.toSet()
+        return generateSequence(1) { it + 1 }.map { "Scene $it" }.first { it !in taken }
+    }
+
+    // ------------------------------------------------------------------ live modes
+
+    /** Starts a live mode; the caller has the permissions and, for screen capture, the consent [grant]. */
+    fun startLive(mode: LiveMode, code: Int = 0, grant: android.content.Intent? = null) {
+        touch()
+        _light.update { it.copy(on = true, mode = WorkMode.COLOUR) }
+        LiveService.start(app, mode, code, grant)
+    }
+
+    fun stopLive() = LiveService.stop(app)
+
+    fun updateLive(change: (LiveSettings) -> LiveSettings) {
+        val next = change(Live.settings.value)
+        Live.settings.value = next
+        prefs.live = next
     }
 
     fun setPalette(name: String) {
-        val palette = MusicPalettes.ALL[name] ?: return
-        engine.palette = palette
-        prefs.palette = name
-        _music.update { it.copy(palette = name) }
-    }
-
-    private fun onMusicFrame(frame: app.tuyasync.core.MusicFrame) {
-        _music.update { state -> state.copy(levels = state.levels.drop(1) + frame.energy.toFloat(), colour = Triple(frame.r, frame.g, frame.b)) }
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastLiveSent >= 100 || frame.beat) {
-            lastLiveSent = now
-            val (r, g, b) = engine.scaled(frame)
-            outbox.trySend(Ds22000.live(r, g, b, gradient = !frame.beat))
-        }
+        if (name in MusicPalettes.ALL) updateLive { it.copy(palette = name) }
     }
 
     // ------------------------------------------------------------------ setup
@@ -245,7 +274,7 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
 
     fun forget() {
         stopScan()
-        stopMusic()
+        stopLive()
         repository.forget()
         _light.value = LightState()
         _tab.value = null
@@ -276,7 +305,7 @@ class LightViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        mic.stop()
+        watchArt(false)
         super.onCleared()
     }
 }

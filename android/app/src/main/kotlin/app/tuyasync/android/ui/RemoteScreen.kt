@@ -37,22 +37,53 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.tuyasync.core.ConnectionState
 import app.tuyasync.core.Hsv
 import app.tuyasync.core.LightState
+import app.tuyasync.core.ScenePreset
+import app.tuyasync.core.ScreenResponse
+import app.tuyasync.core.ScreenStyle
 import app.tuyasync.core.WorkMode
 import kotlin.math.roundToInt
 
-data class SceneUi(val name: String, val colours: List<Color>)
+/** A scene card; [preset] is set for scenes made on the phone, which can be edited. */
+data class SceneUi(val name: String, val colours: List<Color>, val preset: ScenePreset? = null)
+
+/** A live mode streaming to the light: which tab drives it, the colour it shows, and its ceiling 0..1. */
+data class LiveUi(
+    val tab: Tab? = null,
+    val colour: Color = Color.White,
+    val levels: List<Float> = List(24) { 0f },
+    val level: Float = 1f,
+)
 
 data class MusicUi(
-    val listening: Boolean = false,
     val palette: String = "Full Spectrum",
     val palettes: Map<String, List<Color>> = emptyMap(),
-    val levels: List<Float> = emptyList(),
-    val colour: Color = Color.White,
+    /** Listen to what the phone plays instead of the microphone. */
+    val phoneAudio: Boolean = false,
+    val phoneAudioSupported: Boolean = true,
+)
+
+data class ScreenUi(
+    val style: ScreenStyle = ScreenStyle.RICH,
+    val response: ScreenResponse = ScreenResponse.BALANCED,
+    val bars: Boolean = true,
+)
+
+data class AlbumUi(
+    /** Android's notification access, needed to read what other apps are playing. */
+    val access: Boolean = false,
+    val title: String? = null,
+    val artist: String = "",
+    val playing: Boolean = false,
+    val art: ImageBitmap? = null,
+    val palette: List<Color> = emptyList(),
+    val colours: Int = 2,
+    val pulse: Boolean = false,
 )
 
 /** Everything the remote shows. Built from the light's data points plus the phone's own state. */
@@ -66,7 +97,12 @@ data class RemoteState(
     val playingScene: String? = null,
     val sceneLevel: Int = 1000,
     val music: MusicUi = MusicUi(),
+    val screen: ScreenUi = ScreenUi(),
+    val album: AlbumUi = AlbumUi(),
+    val live: LiveUi = LiveUi(),
     val timerMinutes: Int = 0,
+    /** Opens the scene maker straight away (used by the screenshot previews). */
+    val openSceneMaker: Boolean = false,
 )
 
 class RemoteActions(
@@ -81,6 +117,19 @@ class RemoteActions(
     val playScene: (String) -> Unit = {},
     val listen: (Boolean) -> Unit = {},
     val palette: (String) -> Unit = {},
+    val phoneAudio: (Boolean) -> Unit = {},
+    val screen: (Boolean) -> Unit = {},
+    val screenStyle: (ScreenStyle) -> Unit = {},
+    val screenResponse: (ScreenResponse) -> Unit = {},
+    val screenBars: (Boolean) -> Unit = {},
+    val album: (Boolean) -> Unit = {},
+    val artColours: (Int) -> Unit = {},
+    val pulse: (Boolean) -> Unit = {},
+    val artAccess: () -> Unit = {},
+    /** Save a phone scene, replacing the one named [previous] when editing. */
+    val saveScene: (ScenePreset, String?) -> Unit = { _, _ -> },
+    val deleteScene: (String) -> Unit = {},
+    val newSceneName: () -> String = { "Scene" },
     val timer: (Int) -> Unit = {},
     /** Dim warm white in one tap. */
     val night: () -> Unit = {},
@@ -97,7 +146,7 @@ fun Hsv.colour(): Color = Color.hsv(hue.coerceIn(0, 359).toFloat(), (saturation 
 fun RemoteState.picture(): Pair<List<Color>, Float> {
     val l = light
     return when {
-        tab == Tab.Music && music.listening -> listOf(music.colour) to 1f
+        live.tab != null -> listOf(live.colour) to live.level
         l.mode == WorkMode.SCENE -> (scenes.firstOrNull { it.name == playingScene }?.colours ?: listOf(Ink.On)) to sceneLevel / 1000f
         l.mode == WorkMode.COLOUR -> listOf(l.colour.colour()) to l.colour.value / 1000f
         else -> listOf(kelvin(l.colourTemp / 1000f)) to l.brightness / 1000f
@@ -105,7 +154,7 @@ fun RemoteState.picture(): Pair<List<Color>, Float> {
 }
 
 fun RemoteState.level(): Float = when {
-    tab == Tab.Music -> 1f
+    live.tab != null -> live.level
     light.mode == WorkMode.SCENE -> sceneLevel / 1000f
     light.mode == WorkMode.COLOUR -> light.colour.value / 1000f
     else -> light.brightness / 1000f
@@ -120,7 +169,7 @@ fun RemoteScreen(state: RemoteState, act: RemoteActions) {
     val connected = state.connection is ConnectionState.Connected
     val liveTab = when {
         !on -> null
-        state.music.listening -> Tab.Music
+        state.live.tab != null -> state.live.tab
         state.light.mode == WorkMode.SCENE -> Tab.Scenes
         state.light.mode == WorkMode.COLOUR -> Tab.Colour
         state.light.mode == WorkMode.WHITE -> Tab.White
@@ -182,8 +231,10 @@ fun RemoteScreen(state: RemoteState, act: RemoteActions) {
             when (state.tab) {
                 Tab.White -> WhitePanel(state, act)
                 Tab.Colour -> ColourPanel(state, act)
-                Tab.Scenes -> ScenesPanel(state, act)
+                Tab.Scenes -> ScenesPanel(state, act, state.openSceneMaker)
+                Tab.Screen -> ScreenPanel(state, act)
                 Tab.Music -> MusicPanel(state, act)
+                Tab.Album -> AlbumPanel(state, act)
             }
         }
 
@@ -200,7 +251,6 @@ fun RemoteScreen(state: RemoteState, act: RemoteActions) {
                 text = "${(bright * 100).roundToInt().coerceAtLeast(1)}%",
                 tint = if (on) brightest else Ink.Text3,
                 height = 64.dp,
-                enabled = state.tab != Tab.Music || !state.music.listening,
                 label = "Brightness",
             )
         }
@@ -269,58 +319,3 @@ private fun ColourPanel(state: RemoteState, act: RemoteActions) {
     }
 }
 
-@Composable
-private fun ScenesPanel(state: RemoteState, act: RemoteActions) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 8.dp),
-    ) {
-        items(state.scenes, key = { it.name }) { scene ->
-            SceneCard(scene.name, scene.colours, state.light.mode == WorkMode.SCENE && state.light.on && scene.name == state.playingScene, { act.playScene(scene.name) })
-        }
-    }
-}
-
-@Composable
-private fun MusicPanel(state: RemoteState, act: RemoteActions) {
-    val music = state.music
-    val palette = music.palettes[music.palette] ?: listOf(Ink.On)
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(22.dp)).background(Ink.Surface).padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Canvas(Modifier.fillMaxSize()) {
-                val n = 24
-                val gap = 4.dp.toPx()
-                val bw = (size.width - gap * (n - 1)) / n
-                for (i in 0 until n) {
-                    val level = if (music.listening) music.levels.getOrElse(i) { 0f } else 0f
-                    val h = maxOf(bw, level * size.height)
-                    val colour = if (music.listening) colourAt(palette, i / n.toFloat()) else Ink.Raised
-                    drawRoundRect(colour, Offset(i * (bw + gap), (size.height - h) / 2), Size(bw, h), CornerRadius(bw / 2))
-                }
-            }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            music.palettes.forEach { (name, colours) ->
-                val selected = name == music.palette
-                Box(
-                    Modifier.size(78.dp, 46.dp).clip(RoundedCornerShape(16.dp)).background(if (selected) Ink.On else Ink.Surface2)
-                        .pressable(Role.Button, { act.palette(name) }).padding(5.dp),
-                ) {
-                    Canvas(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))) { drawRect(Brush.horizontalGradient(colours)) }
-                }
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(30.dp)).background(if (music.listening) Ink.Raised else Ink.On)
-                .pressable(Role.Button, { act.listen(!music.listening) }),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Glyph(if (music.listening) G.Stop else G.Mic, if (music.listening) Ink.Text else Ink.OnText, 22.dp)
-            HSpace(8.dp)
-            Text(if (music.listening) "Stop" else "Listen", style = MaterialTheme.typography.titleMedium, color = if (music.listening) Ink.Text else Ink.OnText)
-        }
-    }
-}
