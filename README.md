@@ -102,6 +102,9 @@ terminal). The QR code contains the Local Key, so close it once scanned.
 <img src="docs/screenshots/android-colour.png" width="24%">
 <img src="docs/screenshots/android-scenes.png" width="24%">
 <img src="docs/screenshots/android-music.png" width="24%">
+<img src="docs/screenshots/android-screen.png" width="24%">
+<img src="docs/screenshots/android-album.png" width="24%">
+<img src="docs/screenshots/android-scene-maker.png" width="24%">
 </p>
 
 `python tools/ui_preview.py docs/screenshots` renders the desktop screens with a

@@ -26,11 +26,22 @@ the Smart Life account: that gives it a new Local Key.
 One screen, built for one thumb:
 
 - **The batten** at the top shows what the light is doing. Tap it to switch the light on or off.
-- **White, Colour, Scenes, Music**: big tabs. The one driving the light is lit in the light's colour.
+- **White, Colour, Scenes, Screen, Music, Album**: big tabs, the same modes as the desktop app. The one driving the
+  light is lit in the light's colour.
 - **Power and brightness** stay at the bottom on every tab. Brightness follows the mode: white level, colour
-  level, or the scene's ceiling.
+  level, the scene's ceiling, or the ceiling for Screen, Music and Album.
 - **Saved colours**: tap the dashed **+** to save the current colour; long-press a saved colour to remove it.
-- **Music** listens through the phone's microphone (nothing is recorded) and steps through a palette on each beat.
+- **Scenes**: the built-in scenes, plus your own. Tap **+** to make one (up to six colours and a speed); the
+  pencil edits or deletes it.
+- **Screen** mirrors the phone's screen into a tiny 96 px image and turns it into one colour with the desktop's
+  maths (Rich, Edges, Dominant, Average; Fast, Balanced, Smooth; black bars skipped). Android asks for
+  screen-capture consent each time it starts. Protected video (Netflix and similar) captures as black.
+- **Music** listens through the microphone or, on Android 10+, to the phone's own audio (some apps opt out of
+  capture). It steps through a palette on each beat. Nothing is recorded.
+- **Album** reads what any app is playing and lights the batten in the artwork's 1 to 3 colours, dimmed while
+  paused; **Pulse** adds the beat from the microphone. It needs notification access (**Allow access**). On
+  Android 13+ a sideloaded APK may first need *App info → ⋮ → Allow restricted settings*.
+- Screen, Music and Album keep running with the app closed or the phone locked, with a **Stop** notification.
 - **Timer** (top right): turn the light off in 15 minutes to 8 hours.
 - **Quick Settings tile**: add **TuyaSync** to the notification shade (or tap **Quick tile** in Settings on
   Android 13+) to toggle the light without opening the app.

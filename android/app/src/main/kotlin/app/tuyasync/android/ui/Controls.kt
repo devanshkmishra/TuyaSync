@@ -262,17 +262,20 @@ fun Modifier.pressable(role: Role, onClick: () -> Unit, enabled: Boolean = true,
         onClick = onClick,
     )
 
-enum class Tab(val label: String, val glyph: G) { White("White", G.Bulb), Colour("Colour", G.Drop), Scenes("Scenes", G.Sparkle), Music("Music", G.Wave) }
+enum class Tab(val label: String, val glyph: G) {
+    White("White", G.Bulb), Colour("Colour", G.Drop), Scenes("Scenes", G.Sparkle),
+    Screen("Screen", G.Screen), Music("Music", G.Wave), Album("Album", G.Disc),
+}
 
-/** The four ways to drive the light, as big thumb-sized tabs. The live one carries the light's colour. */
+/** The six ways to drive the light, as thumb-sized tabs. The live one carries the light's colour. */
 @Composable
 fun ModeTabs(selected: Tab, live: Tab?, liveColour: Color, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Ink.Surface).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Ink.Surface).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         Tab.entries.forEach { tab ->
             val isSelected = tab == selected
             val bg by animateColorAsState(if (isSelected) Ink.Raised else Color.Transparent, label = "tab")
             Column(
-                Modifier.weight(1f).height(62.dp).clip(RoundedCornerShape(18.dp)).background(bg)
+                Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(18.dp)).background(bg)
                     .semantics { contentDescription = tab.label }
                     .pressable(Role.Tab, { onSelect(tab) }),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -285,7 +288,7 @@ fun ModeTabs(selected: Tab, live: Tab?, liveColour: Color, onSelect: (Tab) -> Un
                 }
                 Glyph(tab.glyph, ink, 22.dp)
                 Spacer(Modifier.height(4.dp))
-                Text(tab.label, style = MaterialTheme.typography.labelMedium, color = if (isSelected || tab == live) Ink.Text else Ink.Text2)
+                Text(tab.label, style = MaterialTheme.typography.labelMedium, color = if (isSelected || tab == live) Ink.Text else Ink.Text2, maxLines = 1)
             }
         }
     }
@@ -324,9 +327,9 @@ fun AddSwatch(onClick: () -> Unit, size: Dp = 46.dp, fill: Color? = null) {
     }
 }
 
-/** A scene shown as its colours, flowing while it plays. */
+/** A scene shown as its colours, flowing while it plays. [onEdit] adds a pencil for scenes made on the phone. */
 @Composable
-fun SceneCard(name: String, colours: List<Color>, playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SceneCard(name: String, colours: List<Color>, playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onEdit: (() -> Unit)? = null) {
     val phase = if (playing) {
         val transition = rememberInfiniteTransition(label = "scene")
         transition.animateFloat(0f, 1f, infiniteRepeatable(tween(9_000, easing = LinearEasing)), label = "p").value
@@ -335,7 +338,7 @@ fun SceneCard(name: String, colours: List<Color>, playing: Boolean, onClick: () 
         modifier.clip(RoundedCornerShape(20.dp)).background(Ink.Surface)
             .then(if (playing) Modifier.border(2.dp, Ink.On, RoundedCornerShape(20.dp)) else Modifier)
             .semantics { contentDescription = name }
-            .pressable(Role.Button, onClick)
+            .pressable(Role.Button, onClick, onLongClick = onEdit)
             .padding(10.dp),
     ) {
         Canvas(Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(14.dp))) {
@@ -344,6 +347,12 @@ fun SceneCard(name: String, colours: List<Color>, playing: Boolean, onClick: () 
         Row(Modifier.fillMaxWidth().padding(top = 9.dp, start = 4.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(name, style = MaterialTheme.typography.labelLarge, color = if (playing) Ink.Text else Ink.Text2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (playing) Bars(Modifier.size(16.dp, 14.dp), Ink.On, phase)
+            if (onEdit != null) {
+                HSpace(6.dp)
+                Box(Modifier.size(20.dp).clip(CircleShape).background(Ink.Surface2).semantics { contentDescription = "Edit $name" }.pressable(Role.Button, onEdit), contentAlignment = Alignment.Center) {
+                    Glyph(G.Pencil, Ink.Text2, 13.dp)
+                }
+            }
         }
     }
 }
@@ -397,6 +406,33 @@ fun BigChoice(glyph: G, text: String, onClick: () -> Unit, modifier: Modifier = 
         Spacer(Modifier.height(10.dp))
         Text(text, style = MaterialTheme.typography.labelLarge, color = if (enabled) Ink.Text else Ink.Text3)
     }
+}
+
+/** The one big action of a live mode: start it, or stop it while it runs. */
+@Composable
+fun LiveButton(live: Boolean, glyph: G, text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val bg by animateColorAsState(if (live) Ink.Raised else Ink.On, label = "live")
+    Row(
+        modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(30.dp)).background(bg)
+            .semantics { contentDescription = if (live) "Stop" else text }
+            .pressable(Role.Button, onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Glyph(if (live) G.Stop else glyph, if (live) Ink.Text else Ink.OnText, 22.dp)
+        HSpace(8.dp)
+        Text(if (live) "Stop" else text, style = MaterialTheme.typography.titleMedium, color = if (live) Ink.Text else Ink.OnText)
+    }
+}
+
+/** A round toggle showing only an icon. */
+@Composable
+fun IconToggle(glyph: G, on: Boolean, onClick: () -> Unit, description: String, size: Dp = 52.dp) {
+    val bg by animateColorAsState(if (on) Ink.On else Ink.Surface2, label = "toggle")
+    Box(
+        Modifier.size(size).clip(CircleShape).background(bg).semantics { contentDescription = description }.pressable(Role.Switch, onClick),
+        contentAlignment = Alignment.Center,
+    ) { Glyph(glyph, if (on) Ink.OnText else Ink.Text2, size * 0.44f) }
 }
 
 @Composable
